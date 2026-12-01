@@ -3,6 +3,7 @@
 No native installer, mount, signing service or statistical backend is invoked.
 """
 from pathlib import Path
+import hashlib
 import importlib.util
 import json
 import shutil
@@ -137,6 +138,39 @@ def test_sample_manifest_must_cover_shipped_files(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match='sample inventory'):
         module.capture_sample_observations(Path('unused'), sample_root=tmp_path,
                                            output=tmp_path / 'result.json')
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_sample_inventory_uses_one_startup_and_requires_fresh_reports(tmp_path, monkeypatch, failed):
+    module = load('assemble_packaged_smoke_evidence')
+    samples = tmp_path / 'samples'
+    samples.mkdir()
+    projects = [samples / name for name in ('First.rcms', 'Second Δ.rcms')]
+    records = []
+    for project in projects:
+        project.write_bytes(project.name.encode())
+        records.append({'file': project.name, 'sha256': hashlib.sha256(project.read_bytes()).hexdigest(),
+                        'semantic_sha256': 'b' * 64})
+        (tmp_path / f'open-{project.stem}.json').write_text('{"opened": true}', encoding='utf-8')
+    (samples / 'manifest.json').write_text(json.dumps({'projects': records}), encoding='utf-8')
+    calls = []
+
+    def run(executable, args, **_kwargs):
+        calls.append(args)
+        reports = list(zip(args[1::2], args[2::2], strict=True))
+        assert [Path(project) for _, project in reports] == projects
+        assert all(not Path(output).exists() for output, _ in reports)
+        for output, project in reports[:1] if failed else reports:
+            Path(output).write_text(json.dumps({'project': project, 'opened': True}), encoding='utf-8')
+        return subprocess.CompletedProcess([executable, *args], 0)
+
+    monkeypatch.setattr(module, '_run_packaged', run)
+    output = tmp_path / 'result.json'
+    module.capture_sample_observations(Path('unused'), sample_root=samples, output=output, batch=True)
+    assert len(calls) == 1
+    result = json.loads(output.read_text(encoding='utf-8'))
+    assert result['passed'] is not failed
+    assert [row['opened_in_packaged_application'] for row in result['projects']] == [True, not failed]
 
 
 def test_extracted_inventory_must_match_original():

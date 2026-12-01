@@ -49,6 +49,19 @@ class EffectEstimate:
     standard_error: float | None = None
 
 
+def _wald_standard_error(
+    estimate: float | None, lower: float | None, upper: float | None, multiplier: float,
+) -> float | None:
+    for high, low, divisor in (
+        (upper, estimate, multiplier),
+        (estimate, lower, multiplier),
+        (upper, lower, 2 * multiplier),
+    ):
+        if high is not None and low is not None:
+            return (high - low) / divisor
+    return None
+
+
 class AnalysisUnit:
     """Store one study row’s measurements and effect estimates."""
 
@@ -210,14 +223,7 @@ class AnalysisUnit:
         if upper is None:
             upper = entry.get("upper")
 
-        for high, low, divisor in (
-            (upper, est, confidence_multiplier),
-            (est, lower, confidence_multiplier),
-            (upper, lower, 2 * confidence_multiplier),
-        ):
-            if high is not None and low is not None:
-                return (high - low) / divisor
-        return None
+        return _wald_standard_error(est, lower, upper, confidence_multiplier)
 
     def set_calculator_source(self, effect, arm_comparison, source: EffectSource):
         if source == "entered":
@@ -436,23 +442,7 @@ class AnalysisUnit:
     def set_derived_effect_preview(
         self, effect, arm_comparison, est, lower, upper, confidence_multiplier
     ):
-        self.set_effect_for_source(
-            "derived_preview",
-            effect,
-            arm_comparison,
-            est,
-            lower,
-            upper,
-        )
-
-        if upper is not None and est is not None:
-            se = (upper - est) / confidence_multiplier
-        elif est is not None and lower is not None:
-            se = (est - lower) / confidence_multiplier
-        elif upper is not None and lower is not None:
-            se = (upper - lower) / (2 * confidence_multiplier)
-        else:
-            se = None
+        se = _wald_standard_error(est, lower, upper, confidence_multiplier)
         self.set_effect_for_source(
             "derived_preview",
             effect,

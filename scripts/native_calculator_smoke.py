@@ -22,6 +22,11 @@ from rc_metastudio.qt6_ui import prepare_generated_ui_imports
 from rc_metastudio.qt_object_guard import required
 from rc_metastudio.workspace.session import WorkspaceSession
 
+if __name__ == "__main__" and not __package__:
+    from native_capture import decode_png
+else:
+    from scripts.native_capture import decode_png
+
 
 class AutomationWindow(Protocol):
     workspace: WorkspaceSession
@@ -128,18 +133,20 @@ def close_automation_window(
 
 
 def _validate_calculator_image(record: dict[str, object], image_path: Path, relative_text: str) -> None:
+    payload = image_path.read_bytes()
     expected_size = record.get("image_size")
     if not isinstance(expected_size, int) or expected_size <= 0:
         raise ValueError("calculator image size must be a positive integer")
-    if image_path.stat().st_size != expected_size:
+    if len(payload) != expected_size:
         raise ValueError("calculator image size does not match: %s" % relative_text)
     expected_hash = record.get("image_sha256")
     if not isinstance(expected_hash, str) or len(expected_hash) != 64:
         raise ValueError("calculator image SHA256 is invalid")
-    if _sha256(image_path) != expected_hash:
+    if hashlib.sha256(payload).hexdigest() != expected_hash:
         raise ValueError(
             "calculator image SHA256 does not match: %s" % relative_text
         )
+    decode_png(payload, "calculator image is not a PNG: %s" % relative_text)
 
 
 def _validate_calculator_capture(record: dict[str, object], evidence_root: Path) -> None:
@@ -169,9 +176,6 @@ def _validate_calculator_capture(record: dict[str, object], evidence_root: Path)
         raise ValueError("calculator image path escapes the evidence root")
     if not image_path.is_file():
         raise ValueError("calculator image is missing: %s" % relative_text)
-    with image_path.open("rb") as image_handle:
-        if image_handle.read(8) != b"\x89PNG\r\n\x1a\n":
-            raise ValueError("calculator image is not a PNG: %s" % relative_text)
     _validate_calculator_image(record, image_path, relative_text)
 
 

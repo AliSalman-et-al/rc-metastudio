@@ -216,7 +216,7 @@ def test_legacy_covariate_identity_and_widths_are_deterministic_across_loads(qap
         studies[0]["covariates"] = {"Age": None}
         migrated, _ = migrate_to_latest(1, project, legacy_state())
         return dataset_table_model.DatasetTableModel(
-            dataset=project_adapter.project_to_dataset(migrated), add_blank_study=False)
+            project_adapter.project_to_dataset(migrated), add_blank_study=False)
 
     first_model = legacy_model()
     covariate_column = first_model.columnCount() - 1

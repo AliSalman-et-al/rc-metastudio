@@ -147,6 +147,8 @@ def _desktop_command(scenario, work):
 
 
 def _desktop_typing(build_root: Path, source: str, env: dict[str, str], *, native: bool):
+    from scripts.verification_evidence import TYPING_RECEIPT_ENV, run_typing
+
     try:
         controller = json.loads(os.environ.get("RCMS_E2E_CONTEXT", "{}"))
     except ValueError:
@@ -161,7 +163,9 @@ def _desktop_typing(build_root: Path, source: str, env: dict[str, str], *, nativ
         if context is not None and context.get("external_tools") != external_tools(env):
             raise RuntimeError("Verification tools changed after desktop collection; restart the run")
         return typing_evidence, context
-    from scripts.verification_evidence import run_typing
+    inherited = env.get(TYPING_RECEIPT_ENV)
+    if not native and verified_typing(inherited, build_root, source):
+        return inherited, None
     return str(run_typing(build_root)), None
 
 

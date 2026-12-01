@@ -39,7 +39,7 @@ def test_result_owner_exception_deletes_specs(
     from rc_metastudio.workspace.table_model import DatasetTableModel
 
     project = adapter.load_runtime_project(ROOT / "tests/fixtures/desktop-projects/amino.rcms")
-    model = DatasetTableModel(project.dataset, add_blank_study=False, current_sheet_id=project.current_sheet_id)
+    model = DatasetTableModel(project, add_blank_study=False)
 
     class Owner(QtWidgets.QWidget):
         def analysis(self, _result, *, source_sheet=None, change_settings=None, manuscript=None):
@@ -79,7 +79,7 @@ def test_result_owner_exception_deletes_specs(
             ],
         },
     )
-    monkeypatch.setattr(analysis_setup_dialog.AnalysisSetupDialog, "_change_settings_callback", lambda self, _sheet: lambda: None)
+    monkeypatch.setattr(analysis_setup_dialog.AnalysisSetupDialog, "_change_settings_callback", lambda self, _sheet, _configured: lambda: None)
     owner = Owner()
     form = analysis_setup_dialog.AnalysisSetupDialog(
         model, parent=owner, confidence_level=95.0, on_result=owner.analysis,
@@ -144,9 +144,9 @@ def test_result_preparation_failure_keeps_setup_open_and_old_result(qapp, monkey
         def fail(*args, **kwargs):
             raise RuntimeError(f'{failure} preparation failed')
         if failure == 'identity':
-            monkeypatch.setattr(form, '_with_result_identity', fail)
+            monkeypatch.setattr(analysis_setup_dialog.ConfiguredAnalysis, '_with_result_identity', fail)
         else:
-            monkeypatch.setattr(form, '_with_result_identity', lambda result: result)
+            monkeypatch.setattr(analysis_setup_dialog.ConfiguredAnalysis, '_with_result_identity', lambda self, result: result)
             monkeypatch.setattr(ManuscriptReport, 'from_result', fail)
         texts = {'Summary': 'Pooled result', 'Inference Method': 'Normal approximation'} if content == 'inference' else {}
         sections = [dict(id=f'result.{index}', kind='text', order=index, title=key, source_key=key)
@@ -184,7 +184,7 @@ def test_result_preparation_failure_keeps_setup_open_and_old_result(qapp, monkey
                 assert view.texts == {'No Results': 'No results could be computed for this analysis.'}
             delivered.append(view)
             view.close()
-        monkeypatch.setattr(form, '_with_result_identity', lambda result: result)
+        monkeypatch.setattr(analysis_setup_dialog.ConfiguredAnalysis, '_with_result_identity', lambda self, result: result)
         monkeypatch.setattr(ManuscriptReport, 'from_result', prepare)
         deliver = check_delivered_result
         form.run_ma()
@@ -416,7 +416,7 @@ def test_diagnostic_configuration_recovers_when_run_setup_raises(monkeypatch):
         def fail_setup(_requests):
             raise RuntimeError("simulated setup failure")
 
-        monkeypatch.setattr(form, "_execute_requests", fail_setup)
+        monkeypatch.setattr(analysis_setup_dialog.ConfiguredAnalysis, "execute", fail_setup)
         monkeypatch.setattr(
             analysis_setup_dialog.QMessageBox, "critical", lambda *_args: None
         )

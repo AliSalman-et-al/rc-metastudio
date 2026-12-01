@@ -81,6 +81,11 @@ class Sheet:
     def family(self) -> str:
         return TYPE_TO_STR_DICT[self.data_type]
 
+    def replace_rows(self, rows: list[StudyRow]) -> None:
+        for row in rows:
+            row.analysis_unit.sheet = self
+        self.rows[:] = rows
+
     def effect_direction_arms(self) -> tuple[str, str]:
         """The arms favoured below and above the null, in that order."""
         direction = self.settings.get("effect_direction")

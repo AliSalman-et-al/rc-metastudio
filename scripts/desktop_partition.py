@@ -5,7 +5,7 @@
 from collections.abc import Mapping, Sequence
 
 
-DESKTOP_SHARDS = (1, 2, 3)
+DESKTOP_SHARDS = tuple(range(1, 7))
 
 
 def partition(

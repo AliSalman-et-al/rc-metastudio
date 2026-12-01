@@ -164,7 +164,11 @@ def run_source_lane(args: argparse.Namespace, *, smoke: bool) -> None:
     if rscript != "Rscript":
         env["RCMS_RSCRIPT"] = rscript
     run_typing(build_root)
-    run_source_tests(env, smoke=smoke, fast_workers=0 if smoke else args.fast_workers)
+    if getattr(args, "after_quick_coverage", False):
+        run_pytest(["-m", "r_packages", "tests/python/fast"], env=env)
+        run_pytest(["tests/analysis_regression/golden"], env=env, workers=args.fast_workers)
+    else:
+        run_source_tests(env, smoke=smoke, fast_workers=0 if smoke else args.fast_workers)
     if not args.skip_r_evidence:
         run_default_r_evidence(args, rscript, env)
 
@@ -255,20 +259,22 @@ def run_code_health_with_trend(
 
 
 def run_packaging_contracts(env: dict[str, str] | None = None) -> None:
-    run([sys.executable, "-m", "pytest", "-q", "tests/packaging/contract"], env=env)
+    run_pytest(["-q", "tests/packaging/contract"], env=env if env is not None else dict(os.environ), workers=4)
 
 
 def run_macos_packaging_contracts() -> None:
-    run([
-        sys.executable, "-m", "pytest", "-q",
+    run_pytest([
+        "-q",
         "tests/packaging/contract/test_macos_native_pipeline_contract.py",
         "tests/packaging/contract/test_macos_staple_retry_model.py",
-    ])
+    ], env=dict(os.environ), workers=2)
 
 
 def run_linux_source() -> None:
-    env = prepare_qt_environment(REPO_ROOT / "build/qt6")
-    run(["xvfb-run", "-a", sys.executable, "scripts/build_qt6.py", "native-smoke"], env=env)
+    build_root = REPO_ROOT / "build/qt6"
+    env = dict(os.environ) | {"RCMS_QT6_BUILD_ROOT": str(build_root)}
+    run(["xvfb-run", "-a", sys.executable, "scripts/build_qt6.py", "native-smoke",
+         "--build-root", str(build_root)], env=env)
     env["PYTHONPATH"] = str(REPO_ROOT)
     run([
         sys.executable, "-m", "pytest", "--strict-markers", "--confcutdir=tests/python/fast",
@@ -305,7 +311,7 @@ def ready_actions() -> dict[str, Callable[[], None]]:
         return {
             package_input_policy.QT[0]: lambda: run(["powershell", "-File", "scripts/verify-qt6.ps1", "-Section", "Core"]),
             package_input_policy.QT[1]: lambda: run(["powershell", "-File", "scripts/verify-qt6.ps1", "-Section", "RemainingSurfaces"]),
-            package_input_policy.SOURCE: lambda: verify("fast", "--skip-r-evidence"),
+            package_input_policy.SOURCE: lambda: verify("fast", "--skip-r-evidence", "--after-quick-coverage"),
             package_input_policy.WINDOWS_PACKAGE: lambda: run(["powershell", "-File", "scripts/package-windows.ps1"]),
         }
     if sys.platform == "darwin":
@@ -449,6 +455,8 @@ def parser() -> argparse.ArgumentParser:
         type=int,
     )
     fast.add_argument("--build-root", default=DEFAULT_BUILD_ROOT, type=Path)
+    fast.add_argument("--after-quick-coverage", action="store_true",
+                      help="run only tests outside the required quick job's coverage")
 
     r_stack = subparsers.add_parser("r-stack", help="run Full R Stack Evidence")
     selection = r_stack.add_mutually_exclusive_group()

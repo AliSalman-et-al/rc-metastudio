@@ -14,6 +14,8 @@ import argparse
 import ast
 import copy
 import fnmatch
+from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 import io
 import json
 import re
@@ -116,6 +118,38 @@ def run_git(root: Path, *args: str) -> str:
     except (OSError, subprocess.CalledProcessError) as exc:
         raise CodeHealthError(f"git {' '.join(args)} failed") from exc
     return result.stdout
+
+
+def revision_sources(root: Path, revision: str, paths: list[str]) -> dict[str, str]:
+    regular = [path for path in paths if "\n" not in path]
+    requests = "".join(f"{revision}:{path}\n" for path in regular).encode()
+    try:
+        result = subprocess.run(["git", "cat-file", "--batch"], cwd=root, input=requests,
+                                check=True, capture_output=True)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise CodeHealthError(f"cannot read sources at {revision}") from exc
+    sources = {}
+    with io.BytesIO(result.stdout) as stream:
+        for path in regular:
+            header = stream.readline().split()
+            if len(header) != 3 or header[1] != b"blob" or not header[2].isdigit():
+                raise CodeHealthError(f"cannot read {path} at {revision}")
+            content = stream.read(int(header[2]))
+            if stream.read(1) != b"\n":
+                raise CodeHealthError(f"truncated Git blob for {path} at {revision}")
+            sources[path] = content.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    for path in paths:
+        if "\n" in path:
+            sources[path] = run_git(root, "show", f"{revision}:{path}")
+    return sources
+
+
+def _read_source(root: Path, path: str, revision: str | None, sources: Mapping[str, str] | None) -> str:
+    if sources is not None:
+        return sources[path]
+    if revision is not None:
+        return run_git(root, "show", f"{revision}:{path}")
+    return (root / path).read_text(encoding="utf-8")
 
 
 def resolve_revision(root: Path, revision: str) -> str:
@@ -323,13 +357,15 @@ def _r_function_span(tokens: list[tuple[str, int]], start: int) -> tuple[int, in
     return (opening, len(tokens) - 1) if depth == 0 else None
 
 
-def r_function_metrics(root: Path, paths: Iterable[str], revision: str | None = None) -> list[FunctionMetric]:
+def r_function_metrics(
+    root: Path, paths: Iterable[str], revision: str | None = None, *, sources: Mapping[str, str] | None = None,
+) -> list[FunctionMetric]:
     """Measure named R functions from balanced lexical structure."""
     metrics: list[FunctionMetric] = []
     for relative in paths:
         if not relative.lower().endswith((".r",)):
             continue
-        source = run_git(root, "show", f"{revision}:{relative}") if revision else (root / relative).read_text(encoding="utf-8")
+        source = _read_source(root, relative, revision, sources)
         tokens = _r_tokens(source)
         for index in range(len(tokens) - 3):
             name, line = tokens[index]
@@ -352,13 +388,15 @@ def _r_metric_at(tokens: list[tuple[str, int]], index: int, path: str, name: str
     return FunctionMetric(path, name, line, end_line, end_line - line + 1, 1 + branches, branches, 0)
 
 
-def python_metrics(root: Path, paths: Iterable[str], revision: str | None = None) -> list[FunctionMetric]:
+def python_metrics(
+    root: Path, paths: Iterable[str], revision: str | None = None, *, sources: Mapping[str, str] | None = None,
+) -> list[FunctionMetric]:
     metrics = []
     for relative in paths:
         if not relative.endswith(".py"):
             continue
         try:
-            source = run_git(root, "show", f"{revision}:{relative}") if revision else (root / relative).read_text(encoding="utf-8")
+            source = _read_source(root, relative, revision, sources)
             tree = ast.parse(source, filename=relative)
         except (OSError, SyntaxError) as exc:
             raise CodeHealthError(f"cannot parse {relative}") from exc
@@ -516,7 +554,9 @@ def _coverage(annotated: int, total: int) -> float:
     return annotated / max(total, 1)
 
 
-def typing_measurement(root: Path, paths: Iterable[str], revision: str) -> dict[str, object]:
+def typing_measurement(
+    root: Path, paths: Iterable[str], revision: str, *, sources: Mapping[str, str] | None = None,
+) -> dict[str, object]:
     """Measure typing signals from the exact Python snapshot being analyzed."""
     counts: TypingCounts = {
         "files": 0,
@@ -531,9 +571,7 @@ def typing_measurement(root: Path, paths: Iterable[str], revision: str) -> dict[
     for relative in paths:
         if not relative.endswith(".py"):
             continue
-        source = _source_at_revision(root, relative, revision)
-        if source is None:
-            raise CodeHealthError(f"cannot read {relative} at {revision}")
+        source = _read_source(root, relative, revision, sources)
         _add_typing_counts(counts, _typing_file_counts(source, relative))
     return {
         "tool": "ast",
@@ -823,19 +861,14 @@ def runtime_changed_function_keys(
     changed: dict[str, set[int]],
 ) -> set[tuple[str, str, int, int]]:
     """Return changed functions whose normalized executable bodies differ."""
-    base_revision, head_revision = _measurement_revisions(base, head)
-    paths = {metric.path for metric in metrics if metric.path.endswith(".py")}
-    baseline_bodies = _bodies_for_paths(root, paths, base_revision)
-    head_bodies = _bodies_for_paths(root, paths, head_revision)
+    paths = {metric.path for metric in metrics if metric.path in changed and metric.path.endswith(".py")}
+    baseline_bodies = _bodies_for_paths(root, paths, base)
+    head_bodies = _bodies_for_paths(root, paths, head)
     result: set[tuple[str, str, int, int]] = set()
     for metric in metrics:
         if _runtime_metric_changed(metric, changed, baseline_bodies, head_bodies):
             result.add((metric.path, metric.name, metric.line, metric.end_line))
     return result
-
-
-def _measurement_revisions(base: str, head: str) -> tuple[str, str]:
-    return base, head
 
 
 def _bodies_for_paths(root: Path, paths: set[str], revision: str | None) -> dict[str, dict[str, list[str]]]:
@@ -867,7 +900,10 @@ def import_name(node: ast.Import | ast.ImportFrom) -> str:
     return (node.module or "").split(".")[0]
 
 
-def python_import_graph(root: Path, paths: list[str], config: HealthConfig, revision: str | None = None) -> tuple[dict[str, set[str]], list[str]]:
+def python_import_graph(
+    root: Path, paths: list[str], config: HealthConfig, revision: str | None = None,
+    *, sources: Mapping[str, str] | None = None,
+) -> tuple[dict[str, set[str]], list[str]]:
     modules = {module_name(path) for path in paths if path.endswith(".py")}
     graph = {module: set() for module in modules}
     forbidden: list[str] = []
@@ -876,13 +912,7 @@ def python_import_graph(root: Path, paths: list[str], config: HealthConfig, revi
         if not relative.endswith(".py"):
             continue
         module = module_name(relative)
-        if revision is None:
-            source = (root / relative).read_text(encoding="utf-8")
-        else:
-            try:
-                source = run_git(root, "show", f"{revision}:{relative}")
-            except CodeHealthError:
-                continue
+        source = _read_source(root, relative, revision, sources)
         tree = ast.parse(source, filename=relative)
         imports = [node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
         for node in imports:
@@ -1145,13 +1175,18 @@ def build_evidence(
     head = resolve_revision(root, head)
     baseline_data = load_baseline(baseline) if baseline is not None else None
     paths = tracked_paths(root, config, head)
-    functions = python_metrics(root, paths, head)
-    functions.extend(r_function_metrics(root, paths, head))
-    graph, forbidden = python_import_graph(root, paths, config, head)
+    sources = revision_sources(root, head, paths)
+    functions = python_metrics(root, paths, sources=sources)
+    functions.extend(r_function_metrics(root, paths, sources=sources))
+    graph, forbidden = python_import_graph(root, paths, config, sources=sources)
     cycle_list = cycles(graph)
-    baseline_paths = tracked_paths(root, config, base)
-    baseline_graph, baseline_forbidden = python_import_graph(root, baseline_paths, config, base)
-    baseline_cycle_list = cycles(baseline_graph)
+    if base == head:
+        baseline_cycle_list, baseline_forbidden = cycle_list, forbidden
+    else:
+        baseline_paths = [path for path in tracked_paths(root, config, base) if path.endswith(".py")]
+        baseline_sources = revision_sources(root, base, baseline_paths)
+        baseline_graph, baseline_forbidden = python_import_graph(root, baseline_paths, config, sources=baseline_sources)
+        baseline_cycle_list = cycles(baseline_graph)
     class FileMetric(TypedDict):
         path: str
         lines: int
@@ -1163,13 +1198,11 @@ def build_evidence(
         defect_history: int
 
     file_metrics: list[FileMetric] = []
-    for path in paths:
-        try:
-            source = run_git(root, "show", f"{head}:{path}")
-        except CodeHealthError:
-            source = ""
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        histories = list(pool.map(lambda path: history_for_path(root, path, as_of, head), paths))
+    for path, (churn, defect_count) in zip(paths, histories, strict=True):
+        source = sources[path]
         line_count = len(source.splitlines())
-        churn, defect_count = history_for_path(root, path, as_of, head)
         function_subset = [metric for metric in functions if metric.path == path]
         total_cyclomatic = sum(metric.cyclomatic for metric in function_subset)
         complexity_density = total_cyclomatic / max(line_count, 1)
@@ -1186,7 +1219,7 @@ def build_evidence(
         })
     file_metrics.sort(key=lambda item: (-item["hotspot_score"], item["path"]))
     tooling = grimp_evidence(root, head)
-    typing = typing_measurement(root, paths, head)
+    typing = typing_measurement(root, paths, head, sources=sources)
     changed = changed_lines(root, base, head)
     runtime_changed = runtime_changed_function_keys(root, base, head, functions, changed)
     evidence: dict[str, object] = {

@@ -8,6 +8,7 @@ import os
 import platform
 import sys
 from collections.abc import Callable
+from itertools import batched
 from pathlib import Path
 from time import perf_counter
 from typing import TypeVar
@@ -61,9 +62,13 @@ def _reject_output_aliases(outputs, inputs) -> None:
                 raise ValueError("Automation output must not alias an input or project destination.")
 
 
-def start_package_open_report(output_path: str, project_path: str) -> int:
-    """Open one explicit project and report only resulting window facts."""
-    _reject_output_aliases([output_path], [project_path])
+def start_package_open_report(output_path: str, project_path: str, *additional_paths: str) -> int:
+    """Open projects in one app session and report each resulting window state."""
+    jobs = list(batched((output_path, project_path, *additional_paths), 2, strict=True))
+    outputs, projects = zip(*jobs, strict=True)
+    _reject_output_aliases(outputs, projects)
+    if len({Path(output).resolve() for output in outputs}) != len(outputs):
+        raise ValueError("Each project requires a separate open report.")
     trace_path = os.environ.get("RCMS_AUTOMATION_HANG_TRACE")
     trace_stream = Path(trace_path).open("a", encoding="utf-8") if trace_path else None
 
@@ -73,21 +78,22 @@ def start_package_open_report(output_path: str, project_path: str) -> int:
             trace_stream.flush()
 
     try:
-        record_phase(f"project:{Path(project_path).name}")
         record_phase("composition:start")
         app, window = _start_package_application(phase_callback=record_phase)
         try:
-            record_phase("project-open:start")
-            opened = window.open(os.path.abspath(project_path), raise_on_error=True)
-            record_phase("project-open:complete")
-            app.processEvents()
-            model = window.tableView.model()
-            _write_json(output_path, {
-                "project": os.path.abspath(project_path), "opened": bool(opened),
-                "rows": model.rowCount(), "visible": window.isVisible(),
-                "exposed": bool(window.windowHandle() and window.windowHandle().isExposed()),
-                "platform_plugin": app.platformName().lower(),
-            })
+            for output, project in jobs:
+                record_phase(f"project:{Path(project).name}")
+                record_phase("project-open:start")
+                opened = window.open(os.path.abspath(project), raise_on_error=True)
+                record_phase("project-open:complete")
+                app.processEvents()
+                model = window.tableView.model()
+                _write_json(output, {
+                    "project": os.path.abspath(project), "opened": bool(opened),
+                    "rows": model.rowCount(), "visible": window.isVisible(),
+                    "exposed": bool(window.windowHandle() and window.windowHandle().isExposed()),
+                    "platform_plugin": app.platformName().lower(),
+                })
             return 0
         finally:
             _close_automation_window(app, window)
@@ -477,9 +483,9 @@ def dispatch(startup_argv: list[str]) -> int:
             raise SystemExit("--automation-package-runtime-probe requires an output path.")
         return start_package_runtime_probe(startup_argv[2])
     if len(startup_argv) > 1 and startup_argv[1] == "--automation-package-open-report":
-        if len(startup_argv) != 4:
-            raise SystemExit("--automation-package-open-report requires an output and project path.")
-        return start_package_open_report(startup_argv[2], startup_argv[3])
+        if len(startup_argv) < 4 or len(startup_argv) % 2 != 0:
+            raise SystemExit("--automation-package-open-report requires pairs of output and project paths.")
+        return start_package_open_report(startup_argv[2], startup_argv[3], *startup_argv[4:])
     if len(startup_argv) > 1 and startup_argv[1] == "--automation-package-edit-save":
         if len(startup_argv) != 7:
             raise SystemExit("--automation-package-edit-save requires output, project, destination, column, and value.")

@@ -35,7 +35,6 @@ def test_windows_zip_producer_preserves_normalized_names_and_payloads(tmp_path, 
         path.write_bytes(payload)
     (source / "empty directory").mkdir()
     archive = tmp_path / "package.zip"
-    stage = tmp_path / "archive staging"
     root = "RCMetaStudio-test-windows-x64"
     quote = lambda value: "'" + str(value).replace("'", "''") + "'"
     script = tmp_path / "create-archive.ps1"
@@ -45,12 +44,10 @@ def test_windows_zip_producer_preserves_normalized_names_and_payloads(tmp_path, 
         "$ast = [System.Management.Automation.Language.Parser]::ParseFile(" +
         quote(ROOT / "scripts/build-windows-package.ps1") + ", [ref]$tokens, [ref]$parseErrors)",
         "if ($parseErrors.Count) { throw 'Builder parse failed' }",
-        "$names = @('Assert-PathExists', 'Copy-DirectoryTree', 'Compress-AppDirectory')",
+        "$names = @('Compress-AppDirectory')",
         "$ast.FindAll({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $names}, $false) | ForEach-Object { Invoke-Expression $_.Extent.Text }",
-        "$tmpZipPath = " + quote(str(archive) + ".tmp"),
         "Compress-AppDirectory -SourceDirectory " + quote(source) +
-        " -ArchiveStagingRoot " + quote(stage) +
-        " -ArchiveRootDirectory " + quote(stage / root) +
+        " -ArchiveRootName " + quote(root) +
         " -DestinationPath " + quote(archive),
     ]), encoding="utf-8-sig")
     command = [executable, "-NoProfile", "-NonInteractive", "-File", str(script)]
@@ -65,6 +62,7 @@ def test_windows_zip_producer_preserves_normalized_names_and_payloads(tmp_path, 
         assert set(names) == {root + "/" + relative for relative in payloads}
         for relative, payload in payloads.items():
             assert bundle.read(root + "/" + relative) == payload
+        assert root + "/" in bundle.namelist()
         assert root + "/empty directory/" in bundle.namelist()
 
 

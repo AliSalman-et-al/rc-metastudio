@@ -11,7 +11,7 @@ from PyQt6.QtPdf import QPdfDocument
 
 from rc_metastudio import r_operations
 from rc_metastudio.results.export_files import staged_output
-from rc_metastudio.results.plot_service import PlotService
+from rc_metastudio.results.plot_service import PlotExportLayout, PlotExportSelection, PlotService
 from rc_metastudio.results.svg_rendering import svg_view_box_size
 from rc_metastudio.results.report import ManuscriptReport
 from rc_metastudio.results.report_export import write_docx, write_pdf
@@ -24,13 +24,15 @@ def export_result(result, directory):
         if figure.capability is None or figure.capability.regenerator == "none" or not figure.plot_data:
             continue
         regenerator = figure.capability.regenerator
-        width, height = svg_view_box_size(figure.display_image or figure.value)
+        geometry = service.export_geometry(figure.display_image or figure.value, figure.capability, figure.plot_data)
+        width = geometry.width
+        layout = geometry.layout(width, True) if geometry.is_forest else PlotExportLayout(geometry.height)
         extensions = ("svg", "png", "tiff", "pdf") if regenerator == "funnel" else ("svg", "svgz", "png", "tiff", "pdf")
         for extension in extensions:
             destination = directory / f"{index}-{figure.plot_kind}.{extension}"
             service.export_sized(
                 capability=figure.capability, params_path=figure.plot_data,
-                output_path=str(destination), width=width / 72, height=height / 72, dpi=96,
+                output_path=str(destination), selection=PlotExportSelection(extension, width, layout, 96, True, True),
             )
             files[destination.name] = destination
     for extension, write in (("docx", write_docx), ("pdf", write_pdf)):

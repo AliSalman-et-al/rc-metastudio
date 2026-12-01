@@ -497,7 +497,7 @@ def test_invalid_paste_reports_validation_error_when_model_signals_are_blocked(
         _close_without_prompt(app, window)
 
 
-def test_metric_selection_and_confidence_level_are_preserved_in_model_state():
+def test_metric_selection_and_confidence_level_are_preserved_on_reopen(tmp_path):
 
     app, window = automation.start_automation()
     try:
@@ -507,13 +507,14 @@ def test_metric_selection_and_confidence_level_are_preserved_in_model_state():
         rr_action.trigger()
         window.model.set_confidence_level(90.0)
         window._update_confidence_level_label()
-        sheet_id = window.model.current_sheet_id
 
         assert window.model.current_effect == "RR"
         assert window.model.get_confidence_level() == 90.0
         assert window.confidence_button.text() == "90% CI…"
 
-        window.set_model(copy.deepcopy(window.model.dataset), sheet_id)
+        path = tmp_path / "metric-and-confidence.rcms"
+        assert window.save(destination=path)
+        assert window.open(path, raise_on_error=True)
 
         assert window.model.current_effect == "RR"
         assert window.model.get_confidence_level() == 90.0

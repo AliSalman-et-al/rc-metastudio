@@ -9,11 +9,12 @@ calculate the same raw-data preview as the table.
 """
 
 from __future__ import annotations
-from rc_metastudio.domain_ids import RowId, SheetId
+from rc_metastudio.domain_ids import RowId
 
 from collections.abc import Buffer, Callable, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from itertools import batched
 import math
 import uuid
 from typing import Literal, Protocol, SupportsFloat, SupportsIndex, cast
@@ -97,9 +98,8 @@ class WorkspaceEditingContext:
 
 @dataclass(slots=True)
 class WorkspaceViewState:
-    """Serializable selection and confidence state for the workspace."""
+    """Metric and confidence displayed for the projected sheet."""
 
-    current_sheet_id: SheetId | None = None
     current_effect: str | None = None
     confidence_level: float = 95.0
     confidence_multiplier: float = 1.96
@@ -183,6 +183,26 @@ def _convert_effect_scale(
     if data_type == DIAGNOSTIC:
         return r_operations.diagnostic_convert_scale(value, effect, convert_to=direction)
     raise ValueError(f"Unsupported outcome type: {data_type!r}")
+
+
+@dataclass(slots=True)
+class SheetEditDraft:
+    sheet: Sheet
+    context: WorkspaceEditingContext
+    order: list[int]
+    errors: list[str] = field(default_factory=list)
+    last_error: str | None = None
+    accepted: bool = False
+
+    @classmethod
+    def from_sheet(cls, sheet: Sheet, context: WorkspaceEditingContext, order: Sequence[int]) -> SheetEditDraft:
+        return cls(deepcopy(sheet), context, list(order))
+
+    def canonical_row(self, row: int) -> int:
+        return self.order[row] if row < len(self.order) else row
+
+    def study_at(self, row: int) -> StudyRow | None:
+        return self.sheet.rows[self.order[row]] if row < len(self.order) else None
 
 
 class WorkspaceEditingService:
@@ -271,6 +291,7 @@ class WorkspaceEditingService:
         value: object,
         *,
         row_order: Sequence[int] | None = None,
+        deferred_previews: dict[int, StudyRow] | None = None,
     ) -> CellRejection | None:
         if sheet is None or row < 0:
             return CellRejection("Select an outcome and a study row before editing.")
@@ -282,6 +303,13 @@ class WorkspaceEditingService:
         study = sheet.rows[row]
         if not study.label.strip() and not input_text.is_blank(value):
             return CellRejection("Enter a study name first.")
+        if isinstance(field, RawCell) and deferred_previews is not None:
+            rejection = self._edit_raw_data(study, field.position, context, value)
+            if rejection is None:
+                self._prepare_effect_preview(study, self._raw_data(study, context), context, True)
+                self._update_inclusion(study, context)
+                deferred_previews[row] = study
+            return rejection
         if isinstance(field, (RawCell, OutcomeCell)):
             return self._edit_measurement(study, field, context, value)
         if field == "include":
@@ -291,14 +319,34 @@ class WorkspaceEditingService:
             return None
         return self._edit_covariate(study, field, value)
 
+    def apply_draft_edit(
+        self, draft: SheetEditDraft, row: int, field: EditableField | None, value: object,
+    ) -> None:
+        old_count = len(draft.sheet.rows)
+        rejection = (
+            CellRejection("This cell is read-only.") if field is None else
+            self.apply_edit(draft.sheet, draft.canonical_row(row), field, draft.context, value, row_order=draft.order)
+        )
+        draft.last_error = rejection.message if rejection is not None else None
+        if rejection is not None:
+            draft.errors.append(rejection.message)
+            return
+        draft.accepted = True
+        draft.order.extend(range(old_count, len(draft.sheet.rows)))
+
     def prepare_paste(
         self, sheet: Sheet, context: WorkspaceEditingContext, visible_order: Sequence[int],
         first_row: int, fields: Sequence[EditableField | None], values: Sequence[Sequence[object]],
     ) -> tuple[list[StudyRow], list[int], int]:
-        """Prepare a rectangular edit before publishing anything to the workspace."""
-        staged = deepcopy(sheet)
+        """Stage a rectangular edit before publishing it to the workspace.
+
+        Raw-only pastes can batch previews within the worker's 16 MiB frame limit.
+        Entered effects can depend on measurements already applied to the same row.
+        """
+        draft = SheetEditDraft.from_sheet(sheet, context, visible_order)
+        staged = draft.sheet
         old_count = len(staged.rows)
-        indexed = [(visible_order[row] if row < len(visible_order) else row, cells)
+        indexed = [(draft.canonical_row(row), cells)
                    for row, cells in enumerate(values, start=first_row)]
         identities: dict[int, Mapping[str, object]] = {
             row: {field: value for field, value in zip(fields, cells, strict=True) if field in ("name", "year")}
@@ -309,15 +357,24 @@ class WorkspaceEditingService:
         )
         if rejection is not None:
             raise ValueError(rejection.message)
+        deferred_previews: dict[int, StudyRow] | None = (
+            {} if all(isinstance(field, RawCell) or field in ("name", "year") for field in fields) else None
+        )
         for row, cells in indexed:
-            skipped += self._paste_measurements(staged, row, fields, cells, context)
+            skipped += self._paste_measurements(staged, row, fields, cells, context, deferred_previews)
+        if deferred_previews:
+            try:
+                for rows in batched(deferred_previews.values(), 4096):
+                    self.update_effect_previews(rows, context, update_inclusion=False)
+            except Exception as error:
+                raise ValueError(f"Could not compute study effects from the edited raw data: {error}") from error
         self.recalculate_display_scale(staged.rows, context)
         order = [*visible_order, *range(old_count, len(staged.rows))]
         return staged.rows, order, skipped
 
     def _paste_measurements(
         self, sheet: Sheet, row: int, fields: Sequence[EditableField | None], cells: Sequence[object],
-        context: WorkspaceEditingContext,
+        context: WorkspaceEditingContext, deferred_previews: dict[int, StudyRow] | None,
     ) -> int:
         skipped = 0
         for field, value in zip(fields, cells, strict=True):
@@ -327,7 +384,7 @@ class WorkspaceEditingService:
                 raise ValueError("This cell is read-only.")
             if self._paste_is_overwriting_ratio(sheet, row, field, context):
                 raise ValueError("Calculated ratios cannot be pasted over. Click the study row number to edit its original inputs.")
-            rejection = self.apply_edit(sheet, row, field, context, value)
+            rejection = self.apply_edit(sheet, row, field, context, value, deferred_previews=deferred_previews)
             if rejection is not None:
                 if rejection.kind != "number":
                     raise ValueError(rejection.message)
@@ -354,6 +411,8 @@ class WorkspaceEditingService:
             rejection = self._apply_measurement(draft, field, context, value)
             if rejection is not None:
                 return rejection
+            if isinstance(field, RawCell):
+                self.update_effect_previews((draft,), context, update_inclusion=True)
             self._update_inclusion(draft, context)
         except Exception as error:
             edited = "raw data" if isinstance(field, RawCell) else "outcome data"
@@ -629,7 +688,6 @@ class WorkspaceEditingService:
             if error is not None:
                 return error
         raw_data[column.field_index] = "" if number is None else number
-        self.update_effect_previews((study,), context, update_inclusion=True)
         return None
 
     def _edit_outcome(

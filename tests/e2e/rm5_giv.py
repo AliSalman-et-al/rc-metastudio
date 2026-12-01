@@ -28,8 +28,8 @@ def run(app, window, ROOT, WORK, record_step):
                     arm.raw_data = [None] * len(arm.raw_data)
             unit.set_effect_for_source('entered', metric, tuple(a.id for a in sheet.arms), -.1, standard_error=.2)
             unit.set_calculator_source(metric, tuple(a.id for a in sheet.arms), 'entered')
-        window.set_model(dataset)
-        window.sheet_tabs.setCurrentIndex(index)
+        window._start_unnamed_project(dataset)
+        window.sheet_strip.tabs.setCurrentIndex(index)
         window.action_go.trigger()
         app.processEvents()
         setup = next(w for w in app.topLevelWidgets() if isinstance(w, AnalysisSetupDialog) and w.isVisible())
@@ -97,9 +97,9 @@ def run(app, window, ROOT, WORK, record_step):
         dialog.accept()
     QtCore.QTimer.singleShot(0, review)
     assert review_rm5(imported, window)
-    window.set_model(imported.dataset)
+    window._start_unnamed_project(imported.dataset)
     for index, sheet in enumerate(imported.dataset.sheets):
-        window.sheet_tabs.setCurrentIndex(index)
+        window.sheet_strip.tabs.setCurrentIndex(index)
         references = [r for r in rows if int(r['outcome.no']) == index + 1]
         assert len(sheet.rows) == len(references), ('generic IV study count', index)
         for row, ref in zip(sheet.rows, references, strict=True):

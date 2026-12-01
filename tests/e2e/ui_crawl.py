@@ -410,7 +410,7 @@ def shell(driver, capture, missing):
             menu.close()
     driver.window.model.dataset.sheets[:] = [driver.window.model.current_sheet]
     driver.window._refresh_sheet_tabs()
-    assert driver.window.sheet_tabs.count() == 1
+    assert driver.window.sheet_strip.tabs.count() == 1
     capture("A-one-sheet", driver.window)
     menu = driver.window.analysis_button.menu()
     menu.popup(driver.window.analysis_button.mapToGlobal(QtCore.QPoint(0, driver.window.analysis_button.height())))
@@ -421,13 +421,13 @@ def shell(driver, capture, missing):
         capture("A-tab-context-menu", menu)
         menu.close()
     QtCore.QTimer.singleShot(0, tab_menu)
-    driver.window._sheet_menu(driver.window.sheet_tabs.tabRect(0).center())
+    driver.window._sheet_menu(driver.window.sheet_strip.tabs.tabRect(0).center())
     driver.window._rename_sheet(0)
     capture("A-inline-rename", driver.window)
     driver.window._finish_sheet_rename(cancel=True)
     for number in range(19):
         driver.add_named_sheet(driver.app, driver.window, f"Outcome {number + 2}")
-    assert driver.window.sheet_tabs.count() == 20
+    assert driver.window.sheet_strip.tabs.count() == 20
     capture("A-20-tab-overflow", driver.window)
     driver.window.resize(1024, 700)
     capture("A-grid-1024", driver.window)

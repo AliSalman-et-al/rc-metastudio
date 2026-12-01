@@ -88,7 +88,7 @@ def _report(view, destination):
 def _plot_pdf(app, view, destination):
     def accept(dialog):
         dialog.format_control.setCurrentIndex(dialog.format_control.findData("pdf"))
-        assert dialog.forest_dimensions is not None and dialog.save_button.isEnabled()
+        assert dialog.measured_layout is not None and dialog.save_button.isEnabled()
         dialog.paginate_pdf.setChecked(True)
         dialog.save_button.click()
 

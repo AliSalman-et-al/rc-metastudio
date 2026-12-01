@@ -303,6 +303,10 @@ def test_correction_group_is_hidden_for_one_arm_proportion(qapp, monkeypatch):
 
 def test_failure_is_reported_in_dedicated_label(qapp, monkeypatch):
     from PyQt6.QtWidgets import QDialogButtonBox
+    from rc_metastudio.analysis.catalog import CONTINUOUS
+    from rc_metastudio.domain_ids import SheetId
+    from rc_metastudio.project.model import Dataset, Sheet
+    from rc_metastudio.workspace.table_model import DatasetTableModel
 
     report = _report("continuous", "MD", [_method("classical-egger", True)])
     monkeypatch.setattr(
@@ -321,7 +325,9 @@ def test_failure_is_reported_in_dedicated_label(qapp, monkeypatch):
         "handle_exception",
         lambda *_args, **_kwargs: None,
     )
-    dialog = small_study_effects_dialog.SmallStudyEffectsDialog(_Model("continuous", "MD"))
+    sheet = Sheet(SheetId("outcome"), "Clinical outcome", CONTINUOUS, "means")
+    model = DatasetTableModel(Dataset(sheets=[sheet]), add_blank_study=False)
+    dialog = small_study_effects_dialog.SmallStudyEffectsDialog(model)
     cursor_before = qapp.overrideCursor()
     try:
         dialog.run()

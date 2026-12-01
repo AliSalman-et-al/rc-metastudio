@@ -127,13 +127,20 @@ def test_developer_assembly_emits_evidence_accepted_by_both_inspectors(
         assert not (tmp_path / "bad.json").exists()
 
 
-def test_assembler_keeps_surface_directory_records_in_place(monkeypatch, tmp_path):
+@pytest.mark.parametrize("surface_mode", ["capture", "recorded", "missing"])
+def test_assembler_keeps_surface_directory_records_in_place(monkeypatch, tmp_path, surface_mode):
     from scripts import assemble_packaged_smoke_evidence as assembler
+    from scripts.packaged_smoke_contract import SURFACE_SCALES
 
     surface_directory = tmp_path / "surface-records"
     surface_directory.mkdir()
     record = surface_directory / "surface-1.25.json"
     record.write_text(json.dumps({"requested": "1.25"}), encoding="utf-8")
+    probe = tmp_path / "runtime-probe.json"
+    probe.write_text("{}", encoding="utf-8")
+    if surface_mode == "recorded":
+        for scale in SURFACE_SCALES:
+            (surface_directory / f"surface-{scale}.json").write_text(json.dumps({"requested": scale}), encoding="utf-8")
     workflow = tmp_path / "workflow.json"
     workflow.write_text(
         json.dumps(
@@ -171,11 +178,11 @@ def test_assembler_keeps_surface_directory_records_in_place(monkeypatch, tmp_pat
     samples = tmp_path / "samples.json"
     samples.write_text(json.dumps({"passed": True, "manifest_sha256": "a"*64, "projects": [{"project": "Binary - BCG vaccine and tuberculosis, Colditz 1994.rcms", "sha256": "b"*64, "semantic_sha256": "c"*64, "opened_in_packaged_application": True}]}), encoding="utf-8")
     output = tmp_path / "packaged-smoke.json"
-    monkeypatch.setattr(
-        assembler,
-        "capture_atomic_observations",
-        lambda executable, runtime_probe, surface_directory: [record],
-    )
+    def capture(executable, runtime_probe, surface_directory):
+        assert surface_mode == "capture", "recorded native surfaces must not launch again"
+        return [record]
+
+    monkeypatch.setattr(assembler, "capture_atomic_observations", capture)
     monkeypatch.setattr(assembler, "capture_worker_smoke", lambda *_args: {"backend": "worker"})
     monkeypatch.setattr(
         assembler,
@@ -200,18 +207,24 @@ def test_assembler_keeps_surface_directory_records_in_place(monkeypatch, tmp_pat
             "--executable",
             str(tmp_path / "RCMetaStudio.exe"),
             "--runtime-probe",
-            str(tmp_path / "runtime-probe.json"),
+            str(probe),
             "--surface-directory",
             str(surface_directory),
             "--output",
             str(output),
+            *(["--use-recorded-surfaces"] if surface_mode != "capture" else []),
         ],
     )
 
+    if surface_mode == "missing":
+        with pytest.raises(ValueError, match="every native surface observation"):
+            assembler.main()
+        assert not output.exists()
+        return
     assert assembler.main() == 0
     assert surface_directory.is_dir()
     assert json.loads(output.read_text(encoding="utf-8"))["scales"] == [
-        {"requested": "1.25"}
+        {"requested": scale} for scale in (SURFACE_SCALES if surface_mode == "recorded" else ("1.25",))
     ]
 
 

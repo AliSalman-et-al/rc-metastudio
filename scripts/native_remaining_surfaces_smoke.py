@@ -26,6 +26,7 @@ DEFAULT_EVIDENCE_ROOT = ROOT / "build/qt6-verification/native-remaining-surfaces
 os.environ.setdefault("RCMS_QT6_BUILD_ROOT", str(ROOT / "build/qt6-verification"))
 
 from PyQt6 import QtCore, QtGui, QtWidgets
+from scripts.native_capture import decode_png, has_pixel_variation
 
 ACTION_CONTRACTS = {
     "about-legal": "close",
@@ -114,20 +115,6 @@ def _rect(rect: QtCore.QRect) -> dict[str, int]:
         "width": rect.width(),
         "height": rect.height(),
     }
-
-
-def _has_variation(image: QtGui.QImage) -> bool:
-    converted = image.convertToFormat(image.Format.Format_ARGB32)
-    if converted.isNull():
-        return False
-    first = converted.pixel(0, 0)
-    x_step = max(1, converted.width() // 32)
-    y_step = max(1, converted.height() // 32)
-    return any(
-        converted.pixel(x, y) != first
-        for y in range(0, converted.height(), y_step)
-        for x in range(0, converted.width(), x_step)
-    )
 
 
 def _remaining_surface_ids() -> set[str]:
@@ -331,8 +318,6 @@ def _validate_surface_geometry(surface_id: str, surface: dict[str, object], scal
 
 
 def _validate_surface_capture(surface_id: str, surface: dict[str, object], scale: float, root: Path, seen_capture_paths: set[str]) -> None:
-    from PyQt6 import QtGui
-
     capture = surface["capture"]
     if not isinstance(capture, dict) or set(capture) != {
         "path",
@@ -359,9 +344,7 @@ def _validate_surface_capture(surface_id: str, surface: dict[str, object], scale
     seen_capture_paths.add(expected_relative)
     path = _canonical_member(root, capture["path"])
     payload = path.read_bytes()
-    image = QtGui.QImage(str(path), "PNG")
-    if not payload.startswith(b"\x89PNG\r\n\x1a\n") or image.isNull():
-        raise ValueError("remaining-surface %s PNG is invalid" % surface_id)
+    image = decode_png(payload, "remaining-surface %s PNG is invalid" % surface_id)
     if capture["sha256"] != hashlib.sha256(payload).hexdigest():
         raise ValueError("remaining-surface %s PNG hash drifted" % surface_id)
     if capture["size_bytes"] != len(payload):
@@ -370,7 +353,7 @@ def _validate_surface_capture(surface_id: str, surface: dict[str, object], scale
         raise ValueError(
             "remaining-surface %s PNG dimensions drifted" % surface_id
         )
-    if capture["varied_pixels"] is not True or not _has_variation(image):
+    if capture["varied_pixels"] is not True or not has_pixel_variation(image, 32):
         raise ValueError("remaining-surface %s PNG is blank" % surface_id)
 
 
@@ -748,7 +731,7 @@ def _capture(window: QtWidgets.QWidget, destination: Path, evidence_root: Path) 
     # QWidget.grab() synchronously paints the real hosted widget without
     # depending on desktop/screen-recording permissions in macOS CI.
     pixmap = window.grab()
-    if pixmap.isNull() or not _has_variation(pixmap.toImage()):
+    if pixmap.isNull() or not has_pixel_variation(pixmap.toImage(), 32):
         raise RuntimeError("native capture is blank for %s" % window.objectName())
     if not pixmap.save(str(destination), "PNG"):
         raise RuntimeError("failed to save %s" % destination)

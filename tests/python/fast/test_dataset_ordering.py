@@ -45,7 +45,7 @@ def _sortable_dataset_model():
         )
 
     model = dataset_table_model.DatasetTableModel(
-        dataset=dataset, add_blank_study=False
+        dataset, add_blank_study=False
     )
     model.current_effect = "OR"
     model.update_column_indices()
@@ -109,7 +109,7 @@ def test_standard_error_sort_does_not_sort_confidence_bounds():
         unit.set_effect_for_source("entered", "Mean", (arm.id,), 1.0, standard_error=se)
         sheet.rows.append(analysis_dataset.StudyRow(RowId(name), name, unit))
     model = dataset_table_model.DatasetTableModel(
-        dataset=analysis_dataset.Dataset(sheets=[sheet]), add_blank_study=False,
+        analysis_dataset.Dataset(sheets=[sheet]), add_blank_study=False,
     )
     model.set_current_sheet(sheet.id)
 
@@ -123,7 +123,7 @@ def test_initial_sheet_uses_its_saved_metric_and_confidence():
     sheet = model.current_sheet
     sheet.settings.update(metric="RR", confidence_level=90.0)
     reopened = dataset_table_model.DatasetTableModel(
-        dataset=model.dataset, add_blank_study=False,
+        model.dataset, add_blank_study=False,
     )
 
     assert reopened.current_effect == "RR"
@@ -137,7 +137,7 @@ from rc_metastudio.project.model import Dataset, Sheet, Arm
 from rc_metastudio.workspace.table_model import DatasetTableModel
 names = ["Intervention", "Control", "Arm C", "Arm D"]
 sheet = Sheet("sheet", "Mortality", 0, arms=[Arm(str(i), n) for i, n in enumerate(names)])
-model = DatasetTableModel(dataset=Dataset(sheets=[sheet]), add_blank_study=False)
+model = DatasetTableModel(Dataset(sheets=[sheet]), add_blank_study=False)
 print(json.dumps(model.arm_names))
 """
     for seed in ("1", "2"):

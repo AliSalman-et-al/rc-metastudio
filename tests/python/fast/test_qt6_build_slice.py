@@ -20,12 +20,12 @@ ROOT = Path(__file__).resolve().parents[3]
 BUILD_SCRIPT = ROOT / "scripts" / "build_qt6.py"
 
 
-def _run_build(*arguments: str) -> subprocess.CompletedProcess[str]:
+def _run_build(*arguments: str, cwd: Path = ROOT) -> subprocess.CompletedProcess[str]:
     environment = os.environ.copy()
     environment.setdefault("QT_QPA_PLATFORM", "offscreen")
     return subprocess.run(
         [sys.executable, str(BUILD_SCRIPT), *arguments],
-        cwd=ROOT,
+        cwd=cwd,
         env=environment,
         check=True,
         capture_output=True,
@@ -58,6 +58,17 @@ WINDOWS_RCC_TEST = pytest.mark.skipif(
     sys.platform != "win32",
     reason="validates the pinned Windows PE rcc package",
 )
+
+
+@WINDOWS_RCC_TEST
+def test_warm_windows_rcc_does_not_read_or_download_the_installer(tmp_path, monkeypatch, official_rcc):
+    tools = tmp_path / qt6_build.QT_RCC_VERSION / "msvc2022_64/bin"
+    tools.mkdir(parents=True)
+    rcc = Path(shutil.copy2(official_rcc, tools))
+    shutil.copy2(official_rcc.with_name("Qt6Core.dll"), tools)
+    monkeypatch.setattr(qt6_build, "download_pinned_archive", lambda *_args, **_kwargs: pytest.fail("warm rcc download"))
+    assert qt6_build._download_official_rcc(tmp_path) == rcc
+    qt6_build.validate_rcc(rcc)
 
 
 @WINDOWS_RCC_TEST
@@ -326,7 +337,7 @@ def test_canonical_form_generation_is_deterministic_and_importable(
 ):
     first = verified_qt6_output
     second = tmp_path / "second"
-    _run_build("generate", "--build-root", str(second))
+    _run_build("generate", "--build-root", str(second), cwd=tmp_path)
 
     relative_module = Path("generated/rc_metastudio/forms/ui_about_legal.py")
     first_module = first / relative_module

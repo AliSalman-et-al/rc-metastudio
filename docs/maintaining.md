@@ -82,7 +82,7 @@ on Ubuntu and generates Qt forms, runs strict win32 typing, collects pytest,
 and runs the fast Python, packaging contract, and JavaScript release tests on
 Windows. The full R-stack job provides the installed RCMetaR library for tests
 marked `r_packages`. The [path map](../scripts/package_input_policy.py) selects heavy
-checks after the quick stage, including calculator and import desktop scenarios
+checks that run alongside the quick stage, including calculator and import desktop scenarios
 for narrowly mapped changes. Draft PRs use Windows for heavy checks. Marking a
 PR ready for review starts a fresh run on every selected platform. Master pushes
 use the pushed diff and the nightly run qualifies every lane on its supported
@@ -150,6 +150,12 @@ uv run --no-sync python scripts/verify_rcmetar_r_stack.py `
 
 (On POSIX, use `"$RCMS_R_HOME/bin/Rscript"`.) Afterwards, reinstall `r/RCMetaR` into your persistent `$RCMS_R_LIBS`.
 
+### Formal statistical checks
+
+`Rscript --vanilla tests/formal/rcmetar/check.R` checks Lean proofs for trial sequential analysis information size and Reitsma specificity transformations, then compares exact Lean fixtures with the checked-out R functions. See the [RCMetaR statistics skill](../.agents/skills/rcmetar-statistics/SKILL.md) for the toolchain, coverage and mutation checks.
+
+`uv run python tests/formal/rcmetar/check_algebra.py` uses the same Lean toolchain to check the application's reported ratio reversal and its Wald standard-error and interval algebra.
+
 ### Native and typing commands
 
 `ty` uses Astral's default rules with warnings treated as errors (`pyproject.toml`: `error-on-warning = true`; do not enable `all = "error"`). It checks `src/rc_metastudio`, `scripts`, `tests`, `.agents/skills/verify-rcms/scripts`, and `r/RCMetaR/inst/qa` against the generated Qt build root and `--python-platform win32`. Run the repository-wide check before GUI qualification. Each invocation retains its command, win32 target, exit code and transcripts under `artifacts/verification/typing/`. On other hosts keep the generated-module paths and win32 target for Windows qualification. Record typing and GUI results separately.
@@ -176,7 +182,7 @@ uv run python -m pytest tests/e2e -n auto -k '<selection>'
 
 - The scenario registry and `PLOT_PRODUCERS` / `QUALIFICATION_SCENARIOS` deduplication live in [`tests/e2e/desktop_scenarios.py`](../tests/e2e/desktop_scenarios.py).
 - For the complete warm desktop matrix or full qualification pass, use `uv run python .agents/skills/verify-rcms/scripts/verify_all.py` (add `--full --fresh` for uncached R-stack + authority comparisons). See [Verify RCMS](../.agents/skills/verify-rcms/SKILL.md) for scenario maps and evidence rules.
-- **CI sharding:** CI runs three parallel desktop shards plus a checks job. Shards are balanced by `config/desktop-durations.json` (unmeasured cases default to 60 s). Inspect a shard with `uv run python -m pytest --strict-markers tests/e2e --collect-only -q --desktop-shard 1 --shard-report artifacts/verification/desktop-partition.json`.
+- CI balances six desktop shards using `config/desktop-durations.json` (60 seconds for unmeasured cases). The checks job runs independently. Quick and code health run alongside the selected lanes, and the final gate requires all their results. Inspect a shard with `uv run python -m pytest --strict-markers tests/e2e --collect-only -q --desktop-shard 1 --shard-report artifacts/verification/desktop-partition.json`.
 - **Strict collection check** after test configuration edits: `uv run pytest --strict-markers tests --collect-only -q`.
 
 ### Test suite organization and policy
@@ -341,18 +347,21 @@ Start at the boundary responsible for the behavior and follow its callers. File 
 | --- | --- | --- |
 | `application_metadata.py` | App identity and version (imported from package `__version__`) | Single version source of truth |
 | `project/` | `.rcms` archive, v1/v2→v3 migration, semantic validation, pure data model | Loads without Qt or R; safe archives and atomic durability |
-| `workspace/` | Session undo/redo (100 steps), sheet editing, column rules, Qt table | Stable IDs, atomic edits and rollback |
+| `workspace/` | Sheet edit preparation (`editing.py`), commits and undo/redo (`session.py`), Qt table projection and outcome strip (`sheet_tabs.py`) | Stable IDs, atomic edits and rollback. Selecting an outcome updates the active sheet without rebuilding the tab list. |
 | `importing/` | CSV, `.xlsx`, and RevMan `.rm5` ingestion | Validated previews and atomic sheet publication |
-| `analysis/` | Catalog (`catalog.py`), validation (`validation.py`), requests (`requests.py`), setup, small-study effects, TSA | Catalog/validation stay Qt-free; real R authority; never move statistical policy into widgets |
+| `analysis/` | Catalog (`catalog.py`), validation (`validation.py`), requests (`requests.py`), captured fits and report facts (`run.py`), setup, small-study effects, TSA | Catalog/validation stay Qt-free; real R authority; never move statistical policy into widgets |
 | `r_runtime.py`, `r_worker.py` | Explicit R startup and versioned Python–R boundary | Fail-closed startup; exact producer quantities |
-| `results/` | Result contract, formatting (`formatting.py`), report (`report.py`), plot editors/export, SVG adapter | Exact numerical quantities (never parse formatted text); preserve prior plot on edit failure |
+| `results/` | R result normalization (`r_presentation.py`), result contract, reports, plot preflight and export (`plot_service.py`), SVG adapter | Exact numerical quantities (never parse formatted text); preserve prior plot on edit failure |
 | `calculators/` | Controls (`controls.py`), effect readout (`effect_readout.py`), dialog-local history (`edit_history.py`), four dialogs | Controls do not depend on readouts/history; history is Qt/R-free |
 | `forms/*.ui`, `qt_layout.py` | Editable Qt Designer forms and adaptive layout helpers | Generated modules stay out of source; preserve form manifest and keyboard/DPI behavior |
+
+For project changes, start in `workspace/session.py`. Open, New, Undo, and Redo install a candidate runtime through `MainWindow._install_workspace_runtime`. The session commits the candidate after the Qt projection succeeds. The table projects that same runtime, including its selected sheet. Projects without a saved selection open on the first outcome. Selection is saved separately from document changes and does not create an undo step.
 
 **Relocation rules:** When moving a module, update imports, dynamic symbol references, Qt Designer custom-widget headers, form manifests, `code_health.py` boundary rules, tests, and docs in the same change. Preserve data-family IDs, metric strings, statistical method IDs, settings keys, and `.rcms` format contracts. Before changing cross-boundary assumptions, read [CONTEXT.md](../CONTEXT.md) and the active [architecture decisions](adr/README.md).
 
 ## Platform and rendering invariants
 
+- Qt can query the previous sheet while beginning a model reset, including after the sheet has been removed from the project. Keep that projection alive until the reset begins. Defer sheet-strip visibility changes out of `QScrollArea` layout callbacks. Updating arrow visibility inside layout can leave a visible button with zero width.
 - **Qt SVG `clipPath` adaptation:** Qt 6's `QtSvg` omits `clipPath`. `src/rc_metastudio/results/svg_rendering.py` (`svg_bytes_for_qt`) converts `svglite`'s rectangular, untransformed clip groups into in-memory symbol viewports for on-screen display and intersects each group with the visible page slice during multi-page PDF report pagination. Saved `.svg` files keep R's original `clipPath` markup; PNG/TIFF/PDF plot exports render through R/`rsvg`. Verify multi-page forests when modifying SVG rendering or caption clearance.
 - **Frozen Linux startup and `HOME` ordering:** In frozen builds, `r_runtime.configure_bundled_r_environment()` must run **before** `settings.setup_directories()`. It redirects `HOME` and temp paths to a private runtime directory outside the bundle; creating Qt's application-data paths first leaves R's working-directory reset pointing at a missing directory. Keep R loading deferred until after the window shell is visible.
 
