@@ -169,8 +169,11 @@ class ConfiguredAnalysis:
     def _correction_raw_data(self):
         raw = self._manuscript_raw_data()
         if self.model.current_sheet.family == "binary":
+            metric = self.model.current_effect
+            if metric is None:
+                return []
             return fit_raw_rows(
-                self.studies, raw, self.model.current_effect,
+                self.studies, raw, metric,
                 self.model.get_current_arm_key(),
             ) or []
         return raw if all(raw_data_is_complete(row) for row in raw) else []

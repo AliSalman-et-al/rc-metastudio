@@ -89,7 +89,7 @@ class FitModel(Protocol):
 @dataclass(frozen=True, slots=True, eq=False)
 class AnalysisSheet:
     current_sheet: Sheet
-    current_effect: str
+    current_effect: str | None
     confidence_multiplier: float
     confidence_level: float
 
@@ -97,7 +97,7 @@ class AnalysisSheet:
     def capture(cls, model: FitModel, confidence_level: float, *, metric: str | None = None) -> "AnalysisSheet":
         if model.current_sheet is None:
             raise ValueError("Select an outcome before preparing analysis inputs.")
-        return cls(deepcopy(model.current_sheet), metric or str(model.current_effect),
+        return cls(deepcopy(model.current_sheet), metric or model.current_effect,
                    model.confidence_multiplier, confidence_level)
 
     @property
