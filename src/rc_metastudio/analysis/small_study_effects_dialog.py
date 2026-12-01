@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QLayout, QSizePolicy, QWi
 
 from rc_metastudio import adaptive_window, app_error_handler, r_worker
 from rc_metastudio.qt_layout import protect_scroll_settings
-from rc_metastudio.analysis.run import AnalysisSheet
+from rc_metastudio.analysis.study_selection import AnalysisSheet
 from rc_metastudio.analysis.catalog import ONE_ARM_METRICS
 from rc_metastudio.results.plot_defaults import PLOT_STYLE_LABELS
 from rc_metastudio.qt_object_guard import required

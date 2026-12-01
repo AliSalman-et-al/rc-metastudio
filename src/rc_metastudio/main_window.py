@@ -42,7 +42,7 @@ from rc_metastudio import app_error_handler
 from rc_metastudio.app_error_handler import connect_action
 from rc_metastudio import r_runtime
 from rc_metastudio.analysis import progress_dialog
-from rc_metastudio.analysis.run import AnalysisSheet
+from rc_metastudio.analysis.study_selection import AnalysisSheet
 from rc_metastudio import qt_layout
 from rc_metastudio import adaptive_window
 from rc_metastudio import name_validation

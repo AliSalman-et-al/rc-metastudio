@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Domain operations shared by the dataset table adapter."""
 
+from copy import deepcopy
 from dataclasses import dataclass
 from rc_metastudio.analysis.catalog import (
     BINARY_ONE_ARM_METRICS, CONTINUOUS_ONE_ARM_METRICS, ONE_ARM_METRICS, RAW_FIELDS_PER_ARM,
@@ -83,6 +84,44 @@ class FitModel(Protocol):
 
     @property
     def confidence_multiplier(self) -> float: ...
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class AnalysisSheet:
+    current_sheet: Sheet
+    current_effect: str
+    confidence_multiplier: float
+    confidence_level: float
+
+    @classmethod
+    def capture(cls, model: FitModel, confidence_level: float, *, metric: str | None = None) -> "AnalysisSheet":
+        if model.current_sheet is None:
+            raise ValueError("Select an outcome before preparing analysis inputs.")
+        return cls(deepcopy(model.current_sheet), metric or str(model.current_effect),
+                   model.confidence_multiplier, confidence_level)
+
+    @property
+    def arm_names(self) -> list[str]:
+        return [arm.name for arm in self.current_sheet.arms]
+
+    def get_current_family(self) -> str:
+        return self.current_sheet.family
+
+    def get_current_data_subtype(self) -> str | None:
+        return self.current_sheet.sub_type
+
+    def get_current_arm_key(self) -> tuple[str, ...]:
+        return comparison_key(self.current_sheet, self.current_effect)
+
+    def get_confidence_level(self) -> float:
+        return self.confidence_level
+
+    def get_studies(self) -> list[StudyRow]:
+        return [row for row in self.current_sheet.rows if row.include]
+
+    def get_current_raw_data(self) -> list[list]:
+        arms = self.arm_names
+        return [row.analysis_unit.get_raw_data_for_arms(arms) for row in self.get_studies()]
 
 
 def capture_fit_selection(

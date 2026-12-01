@@ -15,7 +15,7 @@ from rc_metastudio.results.plot_defaults import FUNNEL_STYLE_PRESETS, FunnelStyl
 from rc_metastudio.qt_object_guard import required
 
 if TYPE_CHECKING:
-    from rc_metastudio.analysis.run import AnalysisSheet
+    from rc_metastudio.analysis.study_selection import AnalysisSheet
     from rc_metastudio.workspace.table_model import DatasetTableModel
 
 TSA_TITLE = "Trial sequential analysis"

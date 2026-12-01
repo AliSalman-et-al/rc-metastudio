@@ -140,34 +140,7 @@ def _pixel_size(value: object) -> list[int]:
     ]
 
 
-def _validate_png_capture(
-    root: Path, capture: object, expected_dpr: float
-) -> tuple[float, float]:
-    if not isinstance(capture, dict):
-        raise ValueError("native Results evidence capture is malformed")
-    capture = cast(dict[str, object], capture)
-    path = _canonical_member(root, capture.get("path"), ".png")
-    payload = path.read_bytes()
-    image = decode_png(payload, "native Results evidence is not a readable PNG")
-    size_bytes = _strict_int(capture.get("size_bytes"), "capture byte size", minimum=1)
-    if size_bytes != len(payload):
-        raise ValueError("native Results evidence byte size does not match")
-    if capture.get("sha256") != hashlib.sha256(payload).hexdigest():
-        raise ValueError("native Results evidence hash does not match")
-    actual_size = [image.width(), image.height()]
-    recorded_size = _pixel_size(capture.get("pixel_size"))
-    if recorded_size != actual_size:
-        raise ValueError("native Results evidence pixel size does not match")
-    dpr = _strict_number(
-        capture.get("device_pixel_ratio"), "capture device pixel ratio", minimum=0.01
-    )
-    _require_close(dpr, expected_dpr, "capture device pixel ratio")
-    image_dpr = _strict_number(
-        capture.get("image_device_pixel_ratio"),
-        "internal image device pixel ratio",
-        minimum=0.01,
-    )
-    _require_close(image_dpr, expected_dpr, "internal image device pixel ratio")
+def _validate_capture_geometry(capture: dict[str, object], dpr: float, recorded_size: list[int]) -> None:
     logical = _rect(capture.get("logical_frame"), "logical frame")
     screen = _rect(capture.get("screen_geometry"), "screen geometry")
     physical = _rect(capture.get("physical_crop"), "physical frame")
@@ -200,6 +173,37 @@ def _validate_png_capture(
         expected_physical["height"],
     ]:
         raise ValueError("native Results evidence physical frame does not match")
+
+
+def _validate_png_capture(
+    root: Path, capture: object, expected_dpr: float
+) -> tuple[float, float]:
+    if not isinstance(capture, dict):
+        raise ValueError("native Results evidence capture is malformed")
+    capture = cast(dict[str, object], capture)
+    path = _canonical_member(root, capture.get("path"), ".png")
+    payload = path.read_bytes()
+    image = decode_png(payload, "native Results evidence is not a readable PNG")
+    size_bytes = _strict_int(capture.get("size_bytes"), "capture byte size", minimum=1)
+    if size_bytes != len(payload):
+        raise ValueError("native Results evidence byte size does not match")
+    if capture.get("sha256") != hashlib.sha256(payload).hexdigest():
+        raise ValueError("native Results evidence hash does not match")
+    actual_size = [image.width(), image.height()]
+    recorded_size = _pixel_size(capture.get("pixel_size"))
+    if recorded_size != actual_size:
+        raise ValueError("native Results evidence pixel size does not match")
+    dpr = _strict_number(
+        capture.get("device_pixel_ratio"), "capture device pixel ratio", minimum=0.01
+    )
+    _require_close(dpr, expected_dpr, "capture device pixel ratio")
+    image_dpr = _strict_number(
+        capture.get("image_device_pixel_ratio"),
+        "internal image device pixel ratio",
+        minimum=0.01,
+    )
+    _require_close(image_dpr, expected_dpr, "internal image device pixel ratio")
+    _validate_capture_geometry(capture, dpr, recorded_size)
     _strict_int(
         capture.get("attempts"),
         "capture attempts",

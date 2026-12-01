@@ -38,7 +38,8 @@ from rc_metastudio.results import plot_capabilities
 from rc_metastudio.project.adapter import RuntimeProject
 from rc_metastudio.project.model import PooledAnalysis
 from rc_metastudio.results.contract import AnalysisResult
-from rc_metastudio.analysis.run import AnalysisSheet, ConfiguredAnalysis
+from rc_metastudio.analysis.run import ConfiguredAnalysis
+from rc_metastudio.analysis.study_selection import AnalysisSheet
 from rc_metastudio.analysis.method_labels import (
     diagnostic_metric_group_display_label,
     parameter_description,
