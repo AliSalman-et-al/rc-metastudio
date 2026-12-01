@@ -269,15 +269,14 @@ def test_native_calculator_evidence_is_relocatable_and_tamper_evident(tmp_path):
         with pytest.raises(ValueError):
             smoke.validate_evidence_bundle(relocated)
     manifest.write_text(json.dumps(records), encoding="utf-8")
-    tampered = json.loads(manifest.read_text(encoding="utf-8"))
-    forged = b"not a PNG despite matching manifest integrity"
-    forged_image = relocated / tampered[0]["image"]
-    forged_image.write_bytes(forged)
-    tampered[0]["image_size"] = len(forged)
-    tampered[0]["image_sha256"] = hashlib.sha256(forged).hexdigest()
-    manifest.write_text(json.dumps(tampered), encoding="utf-8")
-    with pytest.raises(ValueError, match="image is not a PNG"):
-        smoke.validate_evidence_bundle(relocated)
+    for forged in (b"not a PNG despite matching manifest integrity", b"\x89PNG\r\n\x1a\n"):
+        tampered = json.loads(json.dumps(records))
+        (relocated / tampered[0]["image"]).write_bytes(forged)
+        tampered[0]["image_size"] = len(forged)
+        tampered[0]["image_sha256"] = hashlib.sha256(forged).hexdigest()
+        manifest.write_text(json.dumps(tampered), encoding="utf-8")
+        with pytest.raises(ValueError, match="image is not a PNG"):
+            smoke.validate_evidence_bundle(relocated)
 
     shutil.copy2(source / "binary.png", relocated / "binary.png")
     shutil.copy2(source / "evidence.json", manifest)

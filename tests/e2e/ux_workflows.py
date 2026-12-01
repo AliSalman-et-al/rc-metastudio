@@ -3,6 +3,7 @@
 import csv
 import copy
 import io
+import math
 from pathlib import Path
 from typing import Callable, cast
 from unittest.mock import patch
@@ -92,6 +93,45 @@ def table_editing_case(app, window, work, root, record, case):
             table.copy()
         copied = clipboard.return_value.setText.call_args.args[0]
         assert list(csv.reader(io.StringIO(copied), delimiter="\t")) == [["", str(before[0][year])], ["", ""], [str(before[2][name]), ""]]
+    elif case == "raw-paste":
+        model = window.model
+        column = model.RAW_DATA[0]
+        assert model.setData(model.index(1, model.INCLUDE_STUDY), QtCore.Qt.CheckState.Unchecked,
+                             QtCore.Qt.ItemDataRole.CheckStateRole)
+        before = window.workspace.runtime_digest
+        with patch.object(QtWidgets.QMessageBox, "warning") as error:
+            assert not table.paste_contents(model.index(0, column), [["2"], ["10000"]])
+        assert "Events cannot exceed the arm total" in error.call_args.args[2]
+        assert window.workspace.runtime_digest == before
+
+        raw_before = model.get_current_raw_data_for_study(1)
+        pasted = [["2", "40", "3", "40"], ["not a number", "40", "4", "40"]]
+        with patch.object(QtWidgets.QApplication, "clipboard") as clipboard:
+            clipboard.return_value.text.return_value = "\n".join("\t".join(row) for row in pasted)
+            table.setCurrentIndex(model.index(0, column))
+            window.action_paste.trigger()
+        expected = [[2, 40, 3, 40], [raw_before[0], 40, 4, 40]]
+
+        def verify_pasted_rows():
+            model = window.model
+            assert [model.get_current_raw_data_for_study(row) for row in range(2)] == expected
+            assert model.current_sheet.rows[0].include
+            assert model.current_sheet.rows[1].manually_excluded and not model.current_sheet.rows[1].include
+            assert model.current_effect == "OR"
+            unit = model.current_sheet.rows[0].analysis_unit
+            preview = unit.get_effect_for_source("derived_preview", "OR", model.get_current_arm_key())
+            assert preview.estimate is not None
+            assert math.isclose(preview.estimate, math.log((2 * 37) / (38 * 3)), abs_tol=1e-12)
+
+        verify_pasted_rows()
+        window.action_undo.trigger()
+        assert window.workspace.runtime_digest == before
+        window.action_redo.trigger()
+        verify_pasted_rows()
+        destination = work / "raw-paste.rcms"
+        assert window.save(destination=destination) and window.open(str(destination), raise_on_error=True)
+        verify_pasted_rows()
+        record("table-raw-paste-reopened", window, pasted=pasted, observed=expected, invalid_paste_rolled_back=True)
     else:
         before = cells()
         dataset = window.model.dataset
@@ -191,7 +231,7 @@ def _run(app, window, work, root, record, analyze):
     assert not window.workspace.is_dirty
     assert "*" not in window.windowTitle()
     record("ux-empty-workspace", window, guidance=window.start_page.accessibleName(), device_pixel_ratio=window.devicePixelRatioF(), logical_size=[window.width(), window.height()])
-    for case in ("sorted-paste", "sparse-fill", "quoted-copy", "sparse-copy", "invalid-paste"):
+    for case in ("sorted-paste", "sparse-fill", "quoted-copy", "sparse-copy", "invalid-paste", "raw-paste"):
         table_editing_case(app, window, work, root, record, case)
     assert window.open(str(root / "tests/fixtures/desktop-projects/amino.rcms"), raise_on_error=True)
     year = str(window.model.data(window.model.index(0, window.model.YEAR)))
@@ -732,7 +772,7 @@ def workspace_safety_case(app, window, work, root, record, case):
             assert window.workspace.runtime_digest == before
             assert not window.workspace.is_dirty and not window.workspace.can_undo
         elif case == 'placeholder':
-            candidate = DatasetTableModel(dataset=copy.deepcopy(model.dataset), add_blank_study=True)
+            candidate = DatasetTableModel(copy.deepcopy(model.dataset), add_blank_study=True)
             later = len(candidate._display_studies) + 3
             assert candidate.setData(candidate.index(later, candidate.NAME), 'Auto-blank later row')
             row = len(model._display_studies) + 3
@@ -743,7 +783,7 @@ def workspace_safety_case(app, window, work, root, record, case):
             window.redo()
             assert any(r.label == 'Later placeholder' for r in window.model.current_sheet.rows)
         else:
-            candidate = DatasetTableModel(dataset=copy.deepcopy(model.dataset), add_blank_study=True)
+            candidate = DatasetTableModel(copy.deepcopy(model.dataset), add_blank_study=True)
             observed = []
             candidate.rowsAboutToBeInserted.connect(lambda parent, first, last: observed.append(('before', candidate.rowCount(), first, last)))
             candidate.rowsInserted.connect(lambda parent, first, last: observed.append(('after', candidate.rowCount(), first, last)))

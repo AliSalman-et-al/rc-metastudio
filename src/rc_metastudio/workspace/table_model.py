@@ -4,8 +4,6 @@
 from rc_metastudio.domain_ids import RowId, SheetId
 
 from collections.abc import Sequence
-from copy import deepcopy
-from dataclasses import dataclass, field
 import math
 
 from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt, pyqtSignal
@@ -14,6 +12,8 @@ from PyQt6.QtGui import QColor, QIcon
 from rc_metastudio.analysis import identity as analysis_identity
 from rc_metastudio import name_validation, input_text
 from rc_metastudio.workspace import editing as workspace_editing
+from rc_metastudio.project.adapter import RuntimeProject
+from rc_metastudio.workspace.session import WorkspaceSession
 from rc_metastudio.analysis.catalog import RATIO_DATA_TYPES
 from rc_metastudio.ratio_data import RATIO_FIELDS
 
@@ -42,22 +42,6 @@ TRAILING_EMPTY_ROW_COUNT = 20
 
 type _CellPosition = tuple[int, int]
 type _CellEdits = tuple[_CellPosition | None, list[_CellPosition]]
-
-
-@dataclass(slots=True)
-class _SheetEditDraft:
-    sheet: Sheet
-    context: workspace_editing.WorkspaceEditingContext
-    order: list[int]
-    blank: StudyRow | None
-    errors: list[str] = field(default_factory=list)
-    last_error: str | None = None
-    accepted: bool = False
-
-    def study_at(self, row: int) -> StudyRow | None:
-        if row < len(self.order):
-            return self.sheet.rows[self.order[row]]
-        return self.blank if row == len(self.order) else None
 
 
 def _editable_data(value=None):
@@ -89,7 +73,6 @@ class DatasetTableModel(QAbstractTableModel):
     """Expose dataset studies and analysis units through Qt's table model API."""
 
     workspaceEditCommitted = pyqtSignal()
-    currentSheetChanged = pyqtSignal(object)
     dataError = pyqtSignal(str)
     INCLUDE_STUDY = INCLUDE_COLUMN
     NAME = STUDY_COLUMN
@@ -97,16 +80,12 @@ class DatasetTableModel(QAbstractTableModel):
 
 
     @property
-    def current_sheet_id(self):
-        return self.view_state.current_sheet_id
-
-    @current_sheet_id.setter
-    def current_sheet_id(self, value):
-        self.view_state.current_sheet_id = value
+    def current_sheet_id(self) -> SheetId | None:
+        return self._project.current_sheet_id
 
     @property
     def current_sheet(self):
-        return self.dataset.sheet(self.current_sheet_id) if self.current_sheet_id else None
+        return self._current_sheet
 
     def set_current_sheet(self, sheet_id: SheetId, *, refresh_previews: bool = False) -> None:
         sheet = self.dataset.sheet(sheet_id)
@@ -120,23 +99,24 @@ class DatasetTableModel(QAbstractTableModel):
         self.beginResetModel()
         try:
             self._install_sheet_projection(state, sheet)
-            self.currentSheetChanged.emit(sheet_id)
         finally:
             self.endResetModel()
 
-    def _sheet_view_state(self, sheet) -> workspace_editing.WorkspaceViewState:
+    def _sheet_view_state(self, sheet: Sheet | None) -> workspace_editing.WorkspaceViewState:
         settings = sheet.settings if sheet else {}
         confidence = self.editing_service.confidence_settings(
             settings.get("confidence_level", DEFAULT_CONFIDENCE_LEVEL)
         )
         return workspace_editing.WorkspaceViewState(
-            sheet.id if sheet else None, workspace_editing.selected_metric(sheet),
+            workspace_editing.selected_metric(sheet),
             confidence.level, confidence.multiplier,
         )
 
     def _install_sheet_projection(
-        self, state: workspace_editing.WorkspaceViewState, sheet, *, add_blank_study: bool = False,
+        self, state: workspace_editing.WorkspaceViewState, sheet: Sheet | None, *, add_blank_study: bool = False,
     ) -> None:
+        self._current_sheet = sheet
+        self._project.current_sheet_id = sheet.id if sheet is not None else None
         self.view_state = state
         self._blank_study = None
         self._display_studies = list(sheet.rows) if sheet else []
@@ -145,7 +125,9 @@ class DatasetTableModel(QAbstractTableModel):
             self._display_studies.append(self._blank_study)
         self.update_column_indices()
 
-    dataset: Dataset
+    @property
+    def dataset(self) -> Dataset:
+        return self._project.dataset
 
     @property
     def current_outcome_name(self):
@@ -182,28 +164,23 @@ class DatasetTableModel(QAbstractTableModel):
         self.view_state.confidence_multiplier = value
 
     def __init__(
-        self, dataset: Dataset | None = None, add_blank_study: bool = True,
-        *, current_sheet_id: SheetId | None = None,
+        self, project: RuntimeProject | Dataset, add_blank_study: bool = True,
+        *,
         editing_service: workspace_editing.WorkspaceEditingService | None = None,
+        workspace: WorkspaceSession | None = None,
     ):
         super().__init__()
 
+        self.workspace = workspace
         self.editing_service = editing_service if editing_service is not None else workspace_editing.WorkspaceEditingService()
-        self.dataset = dataset if dataset is not None else Dataset()
+        self._project = project if isinstance(project, RuntimeProject) else RuntimeProject(project)
+        current_sheet_id = self._project.current_sheet_id
         if current_sheet_id is None and self.dataset.sheets:
             current_sheet_id = self.dataset.sheets[0].id
         self._blank_study: StudyRow | None
         sheet = self.dataset.sheet(current_sheet_id) if current_sheet_id else None
         self._install_sheet_projection(self._sheet_view_state(sheet), sheet, add_blank_study=add_blank_study)
         self.NUM_DIGITS = NUM_DIGITS
-
-    def snapshot_for_analysis(self) -> "DatasetTableModel":
-        """Detach the selected sheet so an analysis rerun keeps its original inputs."""
-        sheet = self.current_sheet
-        if sheet is None:
-            raise ValueError("Select an outcome before preparing analysis inputs.")
-        dataset = Dataset(self.dataset.title, self.dataset.notes, [deepcopy(sheet)])
-        return DatasetTableModel(dataset, add_blank_study=False, current_sheet_id=sheet.id)
 
     def reset_model(self, *, refresh_previews: bool = False) -> None:
         self.beginResetModel()
@@ -552,6 +529,7 @@ class DatasetTableModel(QAbstractTableModel):
         rejection = self._check_cell_edit_target(index, role)
         if rejection is not None:
             return rejection
+        sheet = self.current_sheet
         column = index.column()
         if column == self.INCLUDE_STUDY:
             value, valid = _parse_inclusion(value)
@@ -560,16 +538,17 @@ class DatasetTableModel(QAbstractTableModel):
 
         study = self._study_for_row(index.row()) if index.row() < len(self._display_studies) else None
         new_study = study is None or self._is_blank_study(study)
-        canonical_row = index.row() if new_study else self.current_sheet.rows.index(study)
+        canonical_row = index.row() if new_study or sheet is None else sheet.rows.index(study)
         field = self._editable_field(column)
         if field is None:
             return workspace_editing.CellRejection("This cell is read-only.")
         row_order = self._canonical_display_order() if field in ("name", "year") else None
         rejection = self.editing_service.apply_edit(
-            self.current_sheet, canonical_row, field, self._editing_context(), value, row_order=row_order,
+            sheet, canonical_row, field, self._editing_context(), value, row_order=row_order,
         )
         if rejection is not None:
             return rejection
+        self._record_sheet_edit(sheet)
         if new_study:
             self._blank_study = self._empty_entry_row()
         self._sync_display_studies(notify=True)
@@ -631,57 +610,43 @@ class DatasetTableModel(QAbstractTableModel):
         sheet = self.current_sheet
         if sheet is None or not groups:
             return
-        draft = _SheetEditDraft(
-            deepcopy(sheet), self._editing_context(), self._canonical_display_order(), self._blank_study,
+        draft = workspace_editing.SheetEditDraft.from_sheet(
+            sheet, self._editing_context(), self._canonical_display_order(),
         )
         for source, targets in groups:
             value = "" if source is None else self._draft_cell_value(draft, source)
             for row, column in targets:
                 if source is None or self._fill_target_is_editable(draft, row, column):
-                    self._apply_draft_cell(draft, row, column, value)
+                    self.editing_service.apply_draft_edit(draft, row, self._editable_field(column), value)
         if reset:
             self.editing_service.recalculate_display_scale(draft.sheet.rows, draft.context)
         if draft.accepted or reset:
-            self._publish_prepared_rows(sheet, draft.sheet.rows, draft.order, draft.blank, reset=reset)
+            blank = self._empty_entry_row() if len(draft.sheet.rows) > len(sheet.rows) else self._blank_study
+            self._publish_prepared_rows(sheet, draft.sheet.rows, draft.order, blank, reset=reset)
         for message in draft.errors:
             self._reject_edit(message)
         if draft.accepted or draft.errors:
             self.last_data_error = draft.last_error
 
-    def _draft_cell_value(self, draft: _SheetEditDraft, cell: _CellPosition) -> object:
+    def _draft_cell_value(self, draft: workspace_editing.SheetEditDraft, cell: _CellPosition) -> object:
         row, column = cell
         study = draft.study_at(row)
-        if study is None or column == self.INCLUDE_STUDY:
+        if column == self.INCLUDE_STUDY:
             return None
-        if study is draft.blank:
-            return ""
+        if study is None:
+            has_entry = self._blank_study is not None or len(draft.order) > len(self.current_sheet.rows)
+            return "" if row == len(draft.order) and has_entry else None
         return self._display_data(self.index(row, column), Qt.ItemDataRole.EditRole, study)
 
-    def _fill_target_is_editable(self, draft: _SheetEditDraft, row: int, column: int) -> bool:
+    def _fill_target_is_editable(self, draft: workspace_editing.SheetEditDraft, row: int, column: int) -> bool:
         study = draft.study_at(row)
         return column != self.INCLUDE_STUDY and not self._outcome_is_read_only(
-            column, None if study is draft.blank else study,
+            column, study,
         )
 
-    def _apply_draft_cell(self, draft: _SheetEditDraft, row: int, column: int, value: object) -> None:
-        canonical = draft.order[row] if row < len(draft.order) else row
-        editable = self._editable_field(column)
-        old_count = len(draft.sheet.rows)
-        rejection = (
-            workspace_editing.CellRejection("This cell is read-only.")
-            if editable is None else self.editing_service.apply_edit(
-                draft.sheet, canonical, editable, draft.context, value, row_order=draft.order,
-            )
-        )
-        if rejection is not None:
-            draft.last_error = rejection.message
-            draft.errors.append(rejection.message)
-            return
-        draft.accepted = True
-        draft.last_error = None
-        if canonical >= old_count:
-            draft.order.extend(range(old_count, len(draft.sheet.rows)))
-            draft.blank = self._empty_entry_row()
+    def _record_sheet_edit(self, sheet: Sheet | None) -> None:
+        if self.workspace is not None and self.workspace.attach_sheet(sheet) is not None and sheet is not None:
+            self.workspace.checkpoint(originating_sheet=sheet.id)
 
     def _publish_prepared_rows(
         self, sheet: Sheet, rows: list[StudyRow], order: Sequence[int],
@@ -699,9 +664,10 @@ class DatasetTableModel(QAbstractTableModel):
             first = self.rowCount()
             self.beginInsertRows(QModelIndex(), first, first + inserted - 1)
         try:
-            for study in rows:
-                study.analysis_unit.sheet = sheet
-            sheet.rows[:] = rows
+            if self.workspace is not None:
+                self.workspace.commit_sheet_rows(sheet, rows)
+            else:
+                sheet.replace_rows(rows)
             self._display_studies = visible
             self._blank_study = blank
             self.workspaceEditCommitted.emit()
@@ -992,9 +958,10 @@ class DatasetTableModel(QAbstractTableModel):
         )
 
     def set_all_studies_included(self, included: bool) -> None:
-        if self.current_sheet:
+        if (sheet := self.current_sheet) is not None:
             for study in self._studies_with_data():
                 self.editing_service.set_inclusion(study, included)
+            self._record_sheet_edit(sheet)
             self.workspaceEditCommitted.emit()
             self.dataChanged.emit(
                 self.index(0, self.INCLUDE_STUDY),

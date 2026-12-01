@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 
 from rc_metastudio.project import archive as project_format
 from rc_metastudio.project import adapter as project_adapter
-from rc_metastudio.project.model import Dataset, PooledAnalysis, Sheet
+from rc_metastudio.project.model import PooledAnalysis, Sheet, StudyRow
 from rc_metastudio.domain_ids import SheetId
 from rc_metastudio.project.archive import (
     ProjectDocument,
@@ -78,30 +78,18 @@ class WorkspaceSession:
         """Return the canonical live runtime graph owned by this session."""
         return self._runtime
 
-    def record_edit(self, dataset: Dataset, current_sheet_id: SheetId | None) -> None:
-        """Record a mutation or replacement of the dataset displayed by the adapter."""
-        if self._runtime is None:
-            self._runtime = RuntimeProject(dataset, current_sheet_id)
-            self._checkpoint = copy.deepcopy(self._runtime)
-            return
-        if self._runtime.dataset is not dataset:
-            self._runtime = RuntimeProject(dataset, current_sheet_id)
-        else:
-            self._runtime.current_sheet_id = current_sheet_id
-        self.checkpoint()
-
     def checkpoint(self, *, originating_sheet: SheetId | None = None) -> None:
         """Record one live mutation after its adapter boundary has completed."""
         if self._runtime is None or self._transaction is not None:
             return
         current_digest = self._runtime_digest()
         assert self._checkpoint is not None
-        if self._runtime.lineage == self._checkpoint.lineage and current_digest == self._checkpoint_digest():
+        if current_digest == self._checkpoint_digest():
             return
         sheet_id = originating_sheet or self._runtime.current_sheet_id
-        before_sheet_id = sheet_id if self._runtime.lineage == self._checkpoint.lineage else self._checkpoint.current_sheet_id
-        self._record_before(replace(self._checkpoint, current_sheet_id=before_sheet_id))
-        self._checkpoint = copy.deepcopy(replace(self._runtime, current_sheet_id=sheet_id))
+        after = copy.deepcopy(replace(self._runtime, current_sheet_id=sheet_id))
+        self._record_before(replace(self._checkpoint, current_sheet_id=sheet_id))
+        self._checkpoint = after
 
     def attach_sheet(self, sheet: Sheet | None) -> SheetAttachment | None:
         runtime = self._runtime
@@ -122,6 +110,17 @@ class WorkspaceSession:
         operation(sheet)
         self.checkpoint(originating_sheet=sheet.id)
         return True
+
+    def commit_sheet_rows(self, sheet: Sheet, rows: list[StudyRow]) -> None:
+        if self.attach_sheet(sheet) is None:
+            raise ValueError("The selected outcome changed before the edit was complete.")
+        previous = list(sheet.rows)
+        try:
+            sheet.replace_rows(rows)
+            self.checkpoint(originating_sheet=sheet.id)
+        except Exception:
+            sheet.replace_rows(previous)
+            raise
 
     def last_pooled_fit(self, sheet: Sheet) -> PooledAnalysis | None:
         if self.attach_sheet(sheet) is None:
@@ -146,11 +145,6 @@ class WorkspaceSession:
     def _require_idle(self) -> None:
         if self._transaction is not None:
             raise RuntimeError("cannot replace, save or navigate history during a transaction")
-
-    def select_sheet(self, sheet_id: SheetId | None) -> None:
-        """Selection is navigation, not a separate undoable edit."""
-        if self._runtime is not None:
-            self._runtime.current_sheet_id = sheet_id
 
     @contextmanager
     def change(self, restore: InstallRuntime) -> Generator[None]:
@@ -200,7 +194,7 @@ class WorkspaceSession:
         )
         assert self._runtime is not None
         self._checkpoint = copy.deepcopy(self._runtime)
-        if checkpoint.lineage != self._runtime.lineage or checkpoint_digest != current_digest:
+        if checkpoint_digest != current_digest:
             self._record_before(checkpoint)
         self._transaction = None
 
@@ -277,7 +271,7 @@ class WorkspaceSession:
         if install is not None:
             install(candidate)
         self._runtime = candidate
-        self._checkpoint = checkpoint
+        self._checkpoint = replace(checkpoint, current_sheet_id=candidate.current_sheet_id)
 
     def save(
         self,

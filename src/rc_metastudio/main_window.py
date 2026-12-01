@@ -15,12 +15,9 @@ from uuid import UUID
 from PyQt6 import QtCore, QtGui, QtWidgets, sip
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import (
-    QMouseEvent,
     QAction,
     QCloseEvent,
-    QKeyEvent,
     QKeySequence,
-    QResizeEvent,
 )
 from PyQt6.QtWidgets import (
     QApplication,
@@ -45,6 +42,7 @@ from rc_metastudio import app_error_handler
 from rc_metastudio.app_error_handler import connect_action
 from rc_metastudio import r_runtime
 from rc_metastudio.analysis import progress_dialog
+from rc_metastudio.analysis.study_selection import AnalysisSheet
 from rc_metastudio import qt_layout
 from rc_metastudio import adaptive_window
 from rc_metastudio import name_validation
@@ -88,6 +86,7 @@ from rc_metastudio import about_legal_dialog
 
 from rc_metastudio.results.contract import AnalysisResult
 from rc_metastudio.workspace.session import SheetAttachment, WorkspaceSession
+from rc_metastudio.workspace.sheet_tabs import SheetNameEditor, SheetStrip
 
 
 DEFAULT_DATASET_NAME = "untitled_dataset"
@@ -162,121 +161,6 @@ class ImportProgressDialog(progress_dialog.AnalysisProgressDialog):
         self.setWindowTitle("Import data")
         self.progress_bar.setRange(0, row_count)
         self.progress_bar.show()
-
-
-class SheetNameEditor(QtWidgets.QLineEdit):
-    cancelled = QtCore.pyqtSignal()
-
-    def keyPressEvent(self, event: QKeyEvent | None) -> None:
-        if event is not None and event.key() == Qt.Key.Key_Escape:
-            event.accept()
-            self.cancelled.emit()
-            return
-        super().keyPressEvent(event)
-
-
-class SheetTabBar(QtWidgets.QTabBar):
-    stripPaletteChanged = QtCore.pyqtSignal(QtGui.QPalette, str)
-    resized = QtCore.pyqtSignal()
-    orderChanged = QtCore.pyqtSignal()
-    _updating_palette: bool = False
-    _tab_width_limit: int = 0
-
-    def __init__(self, parent):
-        super().__init__(parent)
-        self._drag_order_changed = False
-        self.tabMoved.connect(self._tab_moved)
-
-    def changeEvent(self, a0: QtCore.QEvent | None) -> None:
-        super().changeEvent(a0)
-        event = a0
-        if event is None:
-            return
-        if event.type() not in (QtCore.QEvent.Type.ApplicationPaletteChange, QtCore.QEvent.Type.PaletteChange) or self._updating_palette:
-            return
-        self._updating_palette = True
-        try:
-            palette = QtWidgets.QApplication.palette()
-            self.apply_tab_palette(palette)
-        finally:
-            self._updating_palette = False
-
-    def apply_tab_palette(self, palette: QtGui.QPalette) -> None:
-        window_color = palette.color(QtGui.QPalette.ColorRole.Window)
-        text = palette.color(QtGui.QPalette.ColorRole.WindowText)
-        base = palette.color(QtGui.QPalette.ColorRole.Base).name()
-        highlight = palette.color(QtGui.QPalette.ColorRole.Highlight).name()
-
-        def blend(opacity):
-            return QtGui.QColor(*(round(fg * opacity + bg * (1 - opacity))
-                                 for fg, bg in zip(text.getRgb()[:3], window_color.getRgb()[:3]))).name()
-
-        rule, muted, hover = blend(.20), blend(.70), blend(.08)
-        self.setStyleSheet(f"""
-            QTabBar {{ background: {window_color.name()}; border: 0; }}
-            QTabBar::tab {{ background: {window_color.name()}; color: {muted};
-                font-weight: normal; padding: 4px 12px;
-                max-width: {(self._tab_width_limit or self.fontMetrics().height() * 28)}px;
-                border: 0; border-top: 1px solid {rule};
-                border-left: 1px solid transparent; border-right: 1px solid {rule};
-                border-bottom: 2px solid transparent; }}
-            QTabBar::tab:hover {{ background: {hover}; color: {text.name()}; }}
-            QTabBar::tab:selected {{ background: {base}; color: {text.name()};
-                border-top-color: {base}; border-left-color: {rule};
-                border-bottom-left-radius: 3px; border-bottom-right-radius: 3px; }}
-            QTabBar::tab:selected:focus {{ border-bottom-color: {highlight}; }}
-        """)
-        self.stripPaletteChanged.emit(palette, f"""
-            QToolButton {{ background: transparent; color: {text.name()};
-                border: 0; border-top: 1px solid {rule}; padding: 0; }}
-            QToolButton:hover {{ background: {hover}; }}
-            QToolButton:focus {{ border: 1px solid {highlight}; }}
-        """)
-
-    def eventFilter(self, a0: QtCore.QObject | None, a1: QtCore.QEvent | None) -> bool:
-        if a0 is not None and sip.isdeleted(a0):
-            return True
-        if a1 is not None and a1.type() == QtCore.QEvent.Type.ApplicationPaletteChange:
-            self.changeEvent(a1)
-        return super().eventFilter(a0, a1)
-
-    def allocate_width(self, strip_width: int, reserve_grid_scrollbar: bool) -> int:
-        metrics = self.fontMetrics()
-        em = metrics.height()
-        add_extent = max(em + 10, self.sizeHint().height())
-        natural_width = sum(
-            min(28 * em, metrics.horizontalAdvance(self.tabText(index)) + 24)
-            for index in range(self.count())
-        )
-        reserved = add_extent + (16 * em if reserve_grid_scrollbar else 0)
-        limit = (28 if natural_width <= strip_width - reserved else 12) * em
-        if self._tab_width_limit != limit:
-            self._tab_width_limit = limit
-            self.apply_tab_palette(QtWidgets.QApplication.palette())
-        self.setMinimumSize(self.sizeHint())
-        return add_extent
-
-    def tabSizeHint(self, index):
-        size = super().tabSizeHint(index)
-        size.setWidth(min((self._tab_width_limit or self.fontMetrics().height() * 28),
-                          max(self.fontMetrics().height() * 4, size.width())))
-        return size
-
-    def resizeEvent(self, a0: QResizeEvent | None) -> None:
-        super().resizeEvent(a0)
-        self.resized.emit()
-
-    def _tab_moved(self, _source: int, _destination: int) -> None:
-        if QApplication.mouseButtons() & Qt.MouseButton.LeftButton:
-            self._drag_order_changed = True
-        else:
-            self.orderChanged.emit()
-
-    def mouseReleaseEvent(self, a0: QMouseEvent | None) -> None:
-        super().mouseReleaseEvent(a0)
-        if self._drag_order_changed:
-            self._drag_order_changed = False
-            self.orderChanged.emit()
 
 
 class MainWindow(QtWidgets.QMainWindow, _ui_main_window.Ui_MainWindow):
@@ -366,28 +250,32 @@ class MainWindow(QtWidgets.QMainWindow, _ui_main_window.Ui_MainWindow):
         self.statusbar.addPermanentWidget(self.confidence_button)
         self.confidence_button.hide()
 
-        self._setup_sheet_strip()
-        self.sheet_tabs.currentChanged.connect(app_error_handler.safe_slot(self._select_sheet_tab, parent=self))
-        self.sheet_tabs.orderChanged.connect(app_error_handler.safe_slot(self._save_sheet_order, parent=self))
-        self.sheet_tabs.tabBarDoubleClicked.connect(self._rename_sheet)
-        self.sheet_tabs.customContextMenuRequested.connect(self._sheet_menu)
-        self.add_sheet_button.clicked.connect(self._add_sheet)
+        self.sheet_name_edit = None
+        self.sheet_strip = SheetStrip(self.tableView, self)
+        self.verticalLayout.addWidget(self.sheet_strip)
+        self.setTabOrder(self.analysis_button, self.sheet_strip.tabs)
+        self.setTabOrder(self.sheet_strip.tabs, self.tableView)
+        self.sheet_strip.tabs.currentChanged.connect(app_error_handler.safe_slot(self._select_sheet_tab, parent=self))
+        self.sheet_strip.tabs.orderChanged.connect(app_error_handler.safe_slot(self._save_sheet_order, parent=self))
+        self.sheet_strip.tabs.tabBarDoubleClicked.connect(self._rename_sheet)
+        self.sheet_strip.tabs.customContextMenuRequested.connect(self._sheet_menu)
+        self.sheet_strip.add_button.clicked.connect(self._add_sheet)
         self.menuView.addSeparator()
         self.outcome_navigation_actions = []
         for label, sequence, delta in (("Previous outcome", "Ctrl+PgUp", -1), ("Next outcome", "Ctrl+PgDown", 1)):
             action = QAction(label, self)
             action.setShortcut(QKeySequence(sequence))
             action.setToolTip(label + " (" + sequence + ")")
-            action.triggered.connect(lambda checked=False, delta=delta: self.sheet_tabs.setCurrentIndex((self.sheet_tabs.currentIndex() + delta) % max(1, self.sheet_tabs.count())))
+            action.triggered.connect(lambda checked=False, delta=delta: self.sheet_strip.tabs.setCurrentIndex((self.sheet_strip.tabs.currentIndex() + delta) % max(1, self.sheet_strip.tabs.count())))
             self.addAction(action)
             self.outcome_navigation_actions.append(action)
         self.add_outcome_action = QAction("Add outcome…", self)
         self.add_outcome_action.triggered.connect(self._add_sheet)
-        self.rename_outcome_action = QAction("Rename outcome…", self.sheet_tabs)
+        self.rename_outcome_action = QAction("Rename outcome…", self.sheet_strip.tabs)
         self.rename_outcome_action.setShortcut(QKeySequence("F2"))
         self.rename_outcome_action.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
-        self.sheet_tabs.addAction(self.rename_outcome_action)
-        self.rename_outcome_action.triggered.connect(lambda: self._rename_sheet(self.sheet_tabs.currentIndex()))
+        self.sheet_strip.tabs.addAction(self.rename_outcome_action)
+        self.rename_outcome_action.triggered.connect(lambda: self._rename_sheet(self.sheet_strip.tabs.currentIndex()))
         self.menuDataset.addSeparator()
         self.menuDataset.addActions((self.add_outcome_action, self.rename_outcome_action))
         from rc_metastudio.citation_dialog import CitationDialog
@@ -424,9 +312,11 @@ class MainWindow(QtWidgets.QMainWindow, _ui_main_window.Ui_MainWindow):
         self.menuDataset.aboutToShow.connect(self._update_swap_arms_enabled)
         self.action_swap_arms.triggered.connect(self._swap_sheet_arms)
         self.workspace = WorkspaceSession()
-        data_model = analysis_dataset.Dataset(title=DEFAULT_DATASET_NAME)
-        self.model = dataset_table_model.DatasetTableModel(dataset=data_model)
-        self.workspace.record_edit(data_model, self.model.current_sheet_id)
+        self.workspace.start_new_document(project_adapter.RuntimeProject(
+            analysis_dataset.Dataset(title=DEFAULT_DATASET_NAME),
+        ))
+        runtime = required(self.workspace.runtime, "workspace runtime")
+        self.model = dataset_table_model.DatasetTableModel(runtime, workspace=self.workspace)
 
         self.tableView.setModel(self.model)
         self.tableView.setItemDelegate(dataset_table_view.StudyDelegate(self.tableView))
@@ -601,7 +491,7 @@ class MainWindow(QtWidgets.QMainWindow, _ui_main_window.Ui_MainWindow):
         self.add_outcome_action.setEnabled(enable)
         self.rename_outcome_action.setEnabled(enable)
         for action in self.outcome_navigation_actions:
-            action.setEnabled(enable and self.sheet_tabs.count() > 1)
+            action.setEnabled(enable and self.sheet_strip.tabs.count() > 1)
 
     def _show_paste_notice(self, message: str) -> None:
         self.statusbar.showMessage(message, 8000)
@@ -684,11 +574,6 @@ class MainWindow(QtWidgets.QMainWindow, _ui_main_window.Ui_MainWindow):
 
     def _connect_model_signals(self):
         model = self.model
-        self._model_signal_connections.append(
-            app_error_handler.connect_safely(
-                model.currentSheetChanged, self.workspace.select_sheet, parent=self,
-            )
-        )
         self._model_signal_connections.append(
             app_error_handler.connect_safely(
                 model.workspaceEditCommitted,
@@ -793,7 +678,7 @@ class MainWindow(QtWidgets.QMainWindow, _ui_main_window.Ui_MainWindow):
         show_analysis = self._result_handler()
         settings = trial_sequential_analysis.TSA_SETTINGS
         saved = trial_sequential_analysis.TsaOptions.from_mapping(sheet.settings.get(settings, {}))
-        model = self.model.snapshot_for_analysis()
+        model = AnalysisSheet.capture(self.model, self.model.get_confidence_level())
         base_request = trial_sequential_analysis.TsaRequest.from_sheet(
             model, saved, fit=self.workspace.last_pooled_fit(sheet),
         )
@@ -831,11 +716,11 @@ class MainWindow(QtWidgets.QMainWindow, _ui_main_window.Ui_MainWindow):
         reopen({})
 
     def data_dirtied(self):
-        self.workspace.record_edit(self.model.dataset, self.model.current_sheet_id)
+        self.workspace.checkpoint()
         self._update_project_identity()
 
     def _workspace_edit_committed(self):
-        self.data_dirtied()
+        self._update_project_identity()
         self.refresh_analysis_actions()
 
     def _commit_model_operation(self, operation):
@@ -846,7 +731,6 @@ class MainWindow(QtWidgets.QMainWindow, _ui_main_window.Ui_MainWindow):
 
         with self.workspace.change(restore):
             operation()
-            self.workspace.record_edit(self.model.dataset, self.model.current_sheet_id)
         self._update_project_identity()
         self.refresh_analysis_actions()
 
@@ -1111,13 +995,18 @@ class MainWindow(QtWidgets.QMainWindow, _ui_main_window.Ui_MainWindow):
             (index.row(), index.column()) for index in selection_model.selectedIndexes()
         ]
         try:
-            self._set_model_adapter(
-                runtime.dataset,
-                runtime.current_sheet_id,
-                recalculate_effect_previews=recalculate_effect_previews,
+            model = dataset_table_model.DatasetTableModel(
+                runtime, add_blank_study=False,
+                editing_service=previous_model.editing_service, workspace=self.workspace,
             )
+            model.reset_model(refresh_previews=recalculate_effect_previews)
+            self._disconnect_model_signals()
+            self.model = model
+            self.tableView.setModel(model)
+            self._connect_model_signals()
+            self._refresh_projected_sheet_controls()
             if keep_current_cell and current_cell is not None:
-                self.tableView.setCurrentIndex(self.model.index(*current_cell))
+                self.tableView.setCurrentIndex(model.index(*current_cell))
         except Exception as error:
             if self.model is previous_model:
                 raise
@@ -1191,36 +1080,6 @@ class MainWindow(QtWidgets.QMainWindow, _ui_main_window.Ui_MainWindow):
         self.model.current_sheet.rows.remove(study)
         self.model.reset_model()
 
-    def set_model(
-        self,
-        data_model,
-        current_sheet_id: SheetId | None = None,
-        recalculate_effect_previews=True,
-    ):
-        self._set_model_adapter(
-            data_model,
-            current_sheet_id=current_sheet_id,
-            recalculate_effect_previews=recalculate_effect_previews,
-        )
-        self.data_dirtied()
-
-    def _set_model_adapter(
-        self,
-        data_model,
-        current_sheet_id: SheetId | None = None,
-        recalculate_effect_previews=True,
-    ):
-        model = dataset_table_model.DatasetTableModel(
-            dataset=data_model, add_blank_study=False, current_sheet_id=current_sheet_id,
-            editing_service=self.model.editing_service,
-        )
-        model.reset_model(refresh_previews=recalculate_effect_previews)
-        self._disconnect_model_signals()
-        self.model = model
-        self.tableView.setModel(self.model)
-        self._connect_model_signals()
-        self._refresh_projected_sheet_controls()
-
     def model_updated(self, *, sheet_id: SheetId | None = None) -> None:
         selected = sheet_id if sheet_id is not None else self.model.current_sheet_id
         if selected is not None:
@@ -1228,9 +1087,13 @@ class MainWindow(QtWidgets.QMainWindow, _ui_main_window.Ui_MainWindow):
         self._refresh_projected_sheet_controls()
 
     def _refresh_projected_sheet_controls(self) -> None:
+        self._refresh_sheet_tabs()
+        self._refresh_active_sheet_controls()
+
+    def _refresh_active_sheet_controls(self) -> None:
         self.populate_metrics_menu(metric_to_check=self.model.current_effect)
         self._update_confidence_level_label()
-        self._refresh_sheet_tabs()
+        self._update_swap_arms_enabled()
         self._update_workspace_guidance()
         self.refresh_analysis_actions()
 
@@ -1274,147 +1137,18 @@ class MainWindow(QtWidgets.QMainWindow, _ui_main_window.Ui_MainWindow):
         if sheet is not None:
             self._sheet_change(sheet.id, sheet.arms.reverse)
 
-    def _setup_sheet_strip(self):
-        self.sheet_name_edit = None
-        self.sheet_tabs: SheetTabBar = SheetTabBar(self)
-        required(QtWidgets.QApplication.instance(), "application").installEventFilter(self.sheet_tabs)
-        self.sheet_tabs.setObjectName("sheet_tabs")
-        self.sheet_tabs.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setTabOrder(self.analysis_button, self.sheet_tabs)
-        self.setTabOrder(self.sheet_tabs, self.tableView)
-        self.sheet_tabs.setExpanding(False)
-        self.sheet_tabs.setMovable(True)
-        self.sheet_tabs.setUsesScrollButtons(False)
-        self.sheet_tabs.setElideMode(Qt.TextElideMode.ElideRight)
-        self.sheet_tabs.setAutoHide(False)
-        self.sheet_tabs.setDrawBase(False)
-        self.sheet_tabs.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.add_sheet_button = QtWidgets.QToolButton(self)
-        self.add_sheet_button.setText("+")
-        self.add_sheet_button.setToolTip("Add outcome")
-        self.add_sheet_button.setAccessibleName("Add outcome")
-        add_font = self.sheet_tabs.font()
-        add_font.setPointSizeF(add_font.pointSizeF() + 2)
-        self.add_sheet_button.setFont(add_font)
-        content = QtWidgets.QWidget(self)
-        self.sheet_tab_content = content
-        row = QtWidgets.QHBoxLayout(content)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(0)
-        row.addWidget(self.sheet_tabs)
-        self.sheet_tab_scroll = QtWidgets.QScrollArea(self)
-        self.sheet_tab_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-        required(self.sheet_tab_scroll.viewport(), "sheet viewport").setBackgroundRole(QtGui.QPalette.ColorRole.Window)
-        self.sheet_tab_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.sheet_tab_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.sheet_tab_scroll.setWidget(content)
-        self.sheet_tab_scrollbar = required(self.sheet_tab_scroll.horizontalScrollBar(), "sheet scrollbar")
-        self.sheet_tab_scroll.setMinimumWidth(100)
-        self.sheet_strip = QtWidgets.QWidget(self)
-        strip = QtWidgets.QHBoxLayout(self.sheet_strip)
-        strip.setContentsMargins(0, 0, 0, 0)
-        strip.setSpacing(0)
-        self.sheet_scroll_left = QtWidgets.QToolButton(self)
-        self.sheet_scroll_right = QtWidgets.QToolButton(self)
-        for button, arrow, delta in ((self.sheet_scroll_left, Qt.ArrowType.LeftArrow, -160), (self.sheet_scroll_right, Qt.ArrowType.RightArrow, 160)):
-            button.setArrowType(arrow)
-            button.setAccessibleName("Scroll outcomes left" if delta < 0 else "Scroll outcomes right")
-            button.clicked.connect(lambda checked=False, delta=delta: self.sheet_tab_scrollbar.setValue(self.sheet_tab_scrollbar.value() + delta))
-            button.hide()
-            strip.addWidget(button)
-        strip.addWidget(self.sheet_tab_scroll, 3)
-        strip.addWidget(self.add_sheet_button)
-        strip.addStretch(0)
-        self.sheet_grid_scrollbar = QtWidgets.QScrollBar(Qt.Orientation.Horizontal, self.sheet_strip)
-        strip.addWidget(self.sheet_grid_scrollbar, 2)
-        self.tableView.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        grid = required(self.tableView.horizontalScrollBar(), "grid scrollbar")
-        self.sheet_grid_scrollbar.valueChanged.connect(grid.setValue)
-        grid.valueChanged.connect(self.sheet_grid_scrollbar.setValue)
-        def sync_grid_scrollbar(*_args):
-            self.sheet_grid_scrollbar.setRange(grid.minimum(), grid.maximum())
-            self.sheet_grid_scrollbar.setPageStep(grid.pageStep())
-            self.sheet_grid_scrollbar.setSingleStep(grid.singleStep())
-            self.sheet_grid_scrollbar.setVisible(grid.maximum() > grid.minimum())
-        grid.rangeChanged.connect(sync_grid_scrollbar)
-        sync_grid_scrollbar()
-        self.sheet_strip.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
-        self.verticalLayout.addWidget(self.sheet_strip)
-        scroll = self.sheet_tab_scrollbar
-        self._sheet_strip_timer = QtCore.QTimer(self)
-        self._sheet_strip_timer.setSingleShot(True)
-        self._sheet_strip_timer.timeout.connect(self._update_sheet_strip)
-        self.sheet_tabs.stripPaletteChanged.connect(self._apply_sheet_strip_palette)
-        self.sheet_tabs.resized.connect(lambda: QtCore.QTimer.singleShot(0, self._scroll_to_sheet_tab))
-        self.sheet_tabs.apply_tab_palette(QtWidgets.QApplication.palette())
-        scroll.rangeChanged.connect(self._schedule_sheet_strip_update)
-        scroll.valueChanged.connect(self._sheet_scroll_changed)
-        self._schedule_sheet_strip_update()
-
-    def _apply_sheet_strip_palette(self, palette: QtGui.QPalette, add_button_style: str) -> None:
-        self.sheet_tab_content.setPalette(palette)
-        self.add_sheet_button.setStyleSheet(add_button_style)
-        self._schedule_sheet_strip_update()
-
-    def _schedule_sheet_strip_update(self, *_args):
-        # Range changes arrive inside QScrollArea resize/layout processing.
-        # Changing child visibility there can leave a shown arrow at zero width.
-        self._sheet_strip_timer.start(0)
-
-    def _update_sheet_strip(self):
-        extent = self.sheet_tabs.allocate_width(
-            self.sheet_strip.width(), self.sheet_grid_scrollbar.isVisible(),
-        )
-        self.add_sheet_button.setFixedSize(extent, extent)
-        self.sheet_tab_content.resize(self.sheet_tab_content.sizeHint())
-        self.sheet_tab_scroll.setFixedHeight(self.sheet_tab_content.sizeHint().height())
-        self.sheet_tab_scroll.setMaximumWidth(self.sheet_tab_content.sizeHint().width())
-        required(self.sheet_strip.layout(), "sheet strip layout").activate()
-        overflow = self.sheet_tab_scrollbar.maximum() > 0
-        self.sheet_scroll_left.setVisible(overflow)
-        self.sheet_scroll_right.setVisible(overflow)
-        self._sheet_scroll_changed()
-        self._scroll_to_sheet_tab()
-
-    def _sheet_scroll_changed(self, *_args):
-        scroll = self.sheet_tab_scrollbar
-        self.sheet_scroll_left.setEnabled(scroll.value() > 0)
-        self.sheet_scroll_right.setEnabled(scroll.value() < scroll.maximum())
-
-    def _scroll_to_sheet_tab(self):
-        index = self.sheet_tabs.currentIndex()
-        if index >= 0:
-            rect = self.sheet_tabs.tabRect(index)
-            self.sheet_tab_scroll.ensureVisible(rect.center().x(), rect.center().y(), rect.width() // 2 + 2, 0)
-
-    def _refresh_sheet_tabs(self):
+    def _refresh_sheet_tabs(self) -> None:
         self._finish_sheet_rename(cancel=True)
-        self.sheet_tabs.blockSignals(True)
-        while self.sheet_tabs.count():
-            self.sheet_tabs.removeTab(0)
-        for sheet in self.model.dataset.sheets:
-            index = self.sheet_tabs.addTab(sheet.name)
-            self.sheet_tabs.setTabData(index, sheet.id)
-            self.sheet_tabs.setTabToolTip(index, sheet.name)
-            if sheet.id == self.model.current_sheet_id:
-                self.sheet_tabs.setCurrentIndex(index)
-        self.sheet_tabs.blockSignals(False)
-        self.sheet_tabs.setMinimumSize(self.sheet_tabs.sizeHint())
-        content = self.sheet_tab_content
-        required(content.layout(), "sheet tab content layout").activate()
-        content.resize(content.sizeHint())
-        self.sheet_tab_scroll.setFixedHeight(content.sizeHint().height())
-        self.sheet_strip.setVisible(self.sheet_tabs.count() > 0)
-        self._schedule_sheet_strip_update()
-        QtCore.QTimer.singleShot(0, self._scroll_to_sheet_tab)
-        self._update_swap_arms_enabled()
+        entries = [(sheet.id, sheet.name) for sheet in self.model.dataset.sheets]
+        self.sheet_strip.show_sheets(entries, self.model.current_sheet_id)
 
     def _select_sheet_tab(self, index):
+        was_renaming = self.sheet_name_edit is not None
         self._finish_sheet_rename()
         if index < 0:
             return
-        self._scroll_to_sheet_tab()
-        sheet_id = self.sheet_tabs.tabData(index)
+        self.sheet_strip.reveal_current()
+        sheet_id = self.sheet_strip.tabs.tabData(index)
         if sheet_id == self.model.current_sheet_id:
             return
         try:
@@ -1422,7 +1156,9 @@ class MainWindow(QtWidgets.QMainWindow, _ui_main_window.Ui_MainWindow):
         except Exception:
             self._refresh_sheet_tabs()
             raise
-        self._refresh_projected_sheet_controls()
+        if was_renaming:
+            self._refresh_sheet_tabs()
+        self._refresh_active_sheet_controls()
 
     def _sheet_change(self, sheet_id, operation):
         if sheet_id != self.model.current_sheet_id:
@@ -1480,14 +1216,14 @@ class MainWindow(QtWidgets.QMainWindow, _ui_main_window.Ui_MainWindow):
             return
         if self.sheet_name_edit is not None:
             self._finish_sheet_rename(cancel=True)
-        self.sheet_tabs.setCurrentIndex(index)
-        self._scroll_to_sheet_tab()
-        sheet = self.model.dataset.sheet(self.sheet_tabs.tabData(index))
-        edit = SheetNameEditor(sheet.name, self.sheet_tabs)
+        self.sheet_strip.tabs.setCurrentIndex(index)
+        self.sheet_strip.reveal_current()
+        sheet = self.model.dataset.sheet(self.sheet_strip.tabs.tabData(index))
+        edit = SheetNameEditor(sheet.name, self.sheet_strip.tabs)
         self.sheet_name_edit = edit
         edit.setObjectName("sheet_name_edit")
         edit.setProperty("sheet_id", sheet.id)
-        rect = self.sheet_tabs.tabRect(index)
+        rect = self.sheet_strip.tabs.tabRect(index)
         edit.setGeometry(rect)
         edit.returnPressed.connect(self._finish_sheet_rename)
         edit.editingFinished.connect(self._finish_sheet_rename)
@@ -1497,7 +1233,7 @@ class MainWindow(QtWidgets.QMainWindow, _ui_main_window.Ui_MainWindow):
         edit.selectAll()
 
     def _sheet_menu(self, position):
-        index = self.sheet_tabs.tabAt(position)
+        index = self.sheet_strip.tabs.tabAt(position)
         if index < 0:
             return
         menu = QtWidgets.QMenu(self)
@@ -1505,15 +1241,15 @@ class MainWindow(QtWidgets.QMainWindow, _ui_main_window.Ui_MainWindow):
         menu.addAction("Add outcome…", self._add_sheet)
         menu.addSeparator()
         for label, destination in (("Move left", index - 1), ("Move right", index + 1)):
-            action = menu.addAction(label, lambda checked=False, destination=destination: self.sheet_tabs.moveTab(index, destination))
-            required(action, "sheet move action").setEnabled(0 <= destination < self.sheet_tabs.count())
+            action = menu.addAction(label, lambda checked=False, destination=destination: self.sheet_strip.tabs.moveTab(index, destination))
+            required(action, "sheet move action").setEnabled(0 <= destination < self.sheet_strip.tabs.count())
         menu.addSeparator()
-        delete = required(menu.addAction(f'Delete \"{self.sheet_tabs.tabText(index)}\"…', lambda: self._delete_sheet(index)), "delete outcome action")
-        delete.setEnabled(self.sheet_tabs.count() > 1)
-        menu.exec(self.sheet_tabs.mapToGlobal(position))
+        delete = required(menu.addAction(f'Delete \"{self.sheet_strip.tabs.tabText(index)}\"…', lambda: self._delete_sheet(index)), "delete outcome action")
+        delete.setEnabled(self.sheet_strip.tabs.count() > 1)
+        menu.exec(self.sheet_strip.tabs.mapToGlobal(position))
 
     def _delete_sheet(self, index):
-        sheet = self.model.dataset.sheet(self.sheet_tabs.tabData(index))
+        sheet = self.model.dataset.sheet(self.sheet_strip.tabs.tabData(index))
         if len(self.model.dataset.sheets) == 1:
             return
         if sheet.rows and QMessageBox.question(self, "Delete outcome", f'Delete \"{sheet.name}\" and its studies?') != QMessageBox.StandardButton.Yes:
@@ -1528,7 +1264,7 @@ class MainWindow(QtWidgets.QMainWindow, _ui_main_window.Ui_MainWindow):
     def _save_sheet_order(self):
         sheets = self.model.dataset.sheets
         by_id = {sheet.id: sheet for sheet in sheets}
-        order = [by_id[self.sheet_tabs.tabData(index)] for index in range(self.sheet_tabs.count())]
+        order = [by_id[self.sheet_strip.tabs.tabData(index)] for index in range(self.sheet_strip.tabs.count())]
         def move():
             sheets[:] = order
         self._commit_model_operation(move)
@@ -1623,8 +1359,7 @@ class MainWindow(QtWidgets.QMainWindow, _ui_main_window.Ui_MainWindow):
         )
 
     def _start_unnamed_project(self, dataset: analysis_dataset.Dataset, *, imported_rows: bool = False) -> None:
-        selected = dataset.sheets[0].id if dataset.sheets else None
-        candidate = project_adapter.RuntimeProject(dataset, selected)
+        candidate = project_adapter.RuntimeProject(dataset)
         self.workspace.start_new_document(candidate, undo_previous=imported_rows,
             install=lambda runtime: self._install_workspace_runtime(
                 runtime, recalculate_effect_previews=not imported_rows, keep_current_cell=False,

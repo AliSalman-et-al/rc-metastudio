@@ -341,12 +341,12 @@ def run(app, window, work, root, record, analyze, *, example):
             tsa(metric, method, 120000)
     elif example == "barza":
         for sheet in range(2):
-            window.sheet_tabs.setCurrentIndex(sheet)
+            window.sheet_strip.tabs.setCurrentIndex(sheet)
             for metric in ("OR", "RR", "RD"):
                 pooled(metric, "binary.fixed.mh", sheet=sheet)
             pooled("OR", "binary.fixed.peto", sheet=sheet)
         pooled("OR", "binary.fixed.mh", sheet=1, correction="all")
-        window.sheet_tabs.setCurrentIndex(0)
+        window.sheet_strip.tabs.setCurrentIndex(0)
         repeated("cumulative", "OR", "binary.fixed.mh", estimator="FE")
         repeated("leave-one-out", "OR", "binary.fixed.peto", estimator="FE")
         tsa("RR", "binary.fixed.mh", 3000)
@@ -393,7 +393,7 @@ def run(app, window, work, root, record, analyze, *, example):
         small_study("DOR")
     elif example == "greenland":
         for sheet in range(2):
-            window.sheet_tabs.setCurrentIndex(sheet)
+            window.sheet_strip.tabs.setCurrentIndex(sheet)
             pooled("Mean", "continuous.fixed", sheet=sheet)
             pooled("Mean", "continuous.random", estimator="REML", sheet=sheet)
     elif example == "abe":

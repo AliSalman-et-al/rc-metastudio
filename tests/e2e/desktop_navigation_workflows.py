@@ -126,12 +126,12 @@ def run(app, window, work, root, record, analyze):
     assert window.confidence_button.text() == '90% CI…'
     window.action_undo.trigger()
     assert window.confidence_button.text() == '95% CI…'
-    assert window.sheet_tabs.count() == len(window.model.dataset.sheets)
+    assert window.sheet_strip.tabs.count() == len(window.model.dataset.sheets)
     for index, sheet in enumerate(window.model.dataset.sheets):
-        window.sheet_tabs.setCurrentIndex(index)
+        window.sheet_strip.tabs.setCurrentIndex(index)
         app.processEvents()
         assert window.model.current_sheet.id == sheet.id
-    window.sheet_tabs.setCurrentIndex(0)
+    window.sheet_strip.tabs.setCurrentIndex(0)
     include = window.model.index(0, window.model.INCLUDE_STUDY)
     table = window.tableView
     table.setCurrentIndex(include)
@@ -170,11 +170,11 @@ def run(app, window, work, root, record, analyze):
         window.raise_()
         window.activateWindow()
         wait(200)
-        QTest.mouseMove(window.sheet_tabs, window.sheet_tabs.tabRect(1).center())
+        QTest.mouseMove(window.sheet_strip.tabs, window.sheet_strip.tabs.tabRect(1).center())
         wait(150)
-        tabs = window.sheet_tabs
+        tabs = window.sheet_strip.tabs
         tab_right = tabs.mapTo(window.sheet_strip, tabs.tabRect(tabs.count() - 1).topRight()).x()
-        add_left = window.add_sheet_button.mapTo(window.sheet_strip, QtCore.QPoint()).x()
+        add_left = window.sheet_strip.add_button.mapTo(window.sheet_strip, QtCore.QPoint()).x()
         gap = add_left - tab_right - 1
         record('polish-table-' + name, window, hovered_tab=1, include_keyboard_toggle=True, tab_add_gap=gap)
         assert gap == 0, ("gutter between outcome tabs and Add outcome", gap)
@@ -185,9 +185,9 @@ def run(app, window, work, root, record, analyze):
         mouse_click(tabs, QtCore.Qt.MouseButton.LeftButton, pos=tabs.tabRect(0).center())
         assert window.model.current_sheet_id == tabs.tabData(0)
         record('polish-tabs-focus-' + name, window)
-        assert abs(window.add_sheet_button.height() - tabs.tabRect(0).height()) <= 1
+        assert abs(window.sheet_strip.add_button.height() - tabs.tabRect(0).height()) <= 1
         table.setFocus()
-        QTest.mouseMove(window.add_sheet_button, window.add_sheet_button.rect().center())
+        QTest.mouseMove(window.sheet_strip.add_button, window.sheet_strip.add_button.rect().center())
         wait(150)
         record('polish-add-outcome-hover-' + name, window)
         from rc_metastudio.analysis.setup_dialog import AnalysisSetupDialog
@@ -232,7 +232,7 @@ def run(app, window, work, root, record, analyze):
         cues.append(dict(foreground=foreground.name(), background=background.name(), contrast=ratio))
     record('round5-grid-cues', window, italic_effect_cells=False, colors=cues)
     record('review1-workspace-navigation', window)
-    keyboard_traversal(app, window, [window.analysis_button, window.sheet_tabs, window.tableView], record, "workspace")
+    keyboard_traversal(app, window, [window.analysis_button, window.sheet_strip.tabs, window.tableView], record, "workspace")
     window.tableView.setFocus()
     key_click(window.tableView, QtCore.Qt.Key.Key_Tab, QtCore.Qt.KeyboardModifier.ControlModifier)
     app.processEvents()

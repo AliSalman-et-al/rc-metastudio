@@ -57,7 +57,7 @@ def run(app, window, ROOT, WORK, record_step):
     QtCore.QTimer.singleShot(0, dta_review)
     dta_import = read_rm5(dta_source)
     assert review_rm5(dta_import, window)
-    window.set_model(dta_import.dataset)
+    window._start_unnamed_project(dta_import.dataset)
     for sheet, (name, rows) in zip(window.model.dataset.sheets, expected_dta):
         assert sheet.name == name
         assert [(r.label, next(iter(r.analysis_unit.arms.values())).raw_data) for r in sheet.rows] == rows
@@ -107,7 +107,7 @@ def run(app, window, ROOT, WORK, record_step):
             if ref['type'] == 'D':
                 # read.rm5 prefixes group labels with comparison/outcome/group numbers.
                 assert ref['grplab'].endswith(groups[ref['studlab']] or '')
-    window.set_model(subgroup_import.dataset)
+    window._start_unnamed_project(subgroup_import.dataset)
     record_step('rm5-subgroup-covariate-imported', window, groups=groups,
                 reference=str(subgroup_reference))
     from tests.fit_observations import observe_fit
@@ -126,7 +126,7 @@ def run(app, window, ROOT, WORK, record_step):
         row.include = bool(row.covariate_values[covariate])
     subgroup_sheet.settings['analysis'] = dict(method='binary.fixed.inv.var',
         parameters={}, fixed_effects=True, covariates=[])
-    window.set_model(subgroup_import.dataset)
+    window._start_unnamed_project(subgroup_import.dataset)
     window.action_subgroup_ma.trigger()
     app.processEvents()
     selector = next(w for w in app.topLevelWidgets() if isinstance(w, SubgroupAnalysisDialog) and w.isVisible())
@@ -179,9 +179,9 @@ def run(app, window, ROOT, WORK, record_step):
     view.close()
     failures = []
     from rc_metastudio.analysis.setup_dialog import AnalysisSetupDialog
-    window.set_model(read_rm5(source).dataset)
+    window._start_unnamed_project(read_rm5(source).dataset)
     for index, method in enumerate(('binary.fixed.mh', 'continuous.fixed')):
-        window.sheet_tabs.setCurrentIndex(index)
+        window.sheet_strip.tabs.setCurrentIndex(index)
         window.action_go.trigger()
         app.processEvents()
         dialog = next(w for w in app.topLevelWidgets() if isinstance(w, AnalysisSetupDialog) and w.isVisible())
@@ -228,7 +228,7 @@ def run(app, window, ROOT, WORK, record_step):
         ET.ElementTree(root).write(path)
         imported = read_rm5(path)
         sheet = imported.dataset.sheets[0]
-        window.set_model(imported.dataset)
+        window._start_unnamed_project(imported.dataset)
         window.action_go.trigger()
         app.processEvents()
         dialog = next(w for w in app.topLevelWidgets() if isinstance(w, AnalysisSetupDialog) and w.isVisible())
@@ -281,12 +281,12 @@ def run(app, window, ROOT, WORK, record_step):
             prompt.assert_called_once()
     window.resize(1024, 700)
     app.processEvents()
-    tabs = window.sheet_tabs
+    tabs = window.sheet_strip.tabs
     for index in range(tabs.count()):
         tabs.setCurrentIndex(index)
         app.processEvents()
         rect = tabs.tabRect(index)
-        viewport = window.sheet_tab_scroll.viewport()
+        viewport = window.sheet_strip.tab_scroll.viewport()
         visible = QtCore.QRect(tabs.mapTo(viewport, rect.topLeft()), rect.size())
         assert tabs.fontMetrics().horizontalAdvance(tabs.tabText(index)) > 0
         assert rect.width() > 24
@@ -311,12 +311,12 @@ def run(app, window, ROOT, WORK, record_step):
             for arm, suffix in zip(sheet.arms, ('e', 'c')):
                 fields = ('event', 'n') if sheet.family == 'binary' else ('n', 'mean', 'sd')
                 assert row.analysis_unit.arms[arm.name].raw_data == [float(ref[f'{field}.{suffix}']) for field in fields]
-        window.sheet_tabs.setCurrentIndex(index - 1)
+        window.sheet_strip.tabs.setCurrentIndex(index - 1)
         record_step(f'rm5-sheet-{index}', window, reference=str(reference), pooled_reference=str(pooled))
     from rc_metastudio.results.window import ResultsWindow
     from tests.analysis_regression.golden.support.golden_analysis import parsed_numeric_sections
     for index, method in enumerate(('binary.fixed.mh', 'continuous.fixed')):
-        window.sheet_tabs.setCurrentIndex(index)
+        window.sheet_strip.tabs.setCurrentIndex(index)
         window.action_go.trigger()
         app.processEvents()
         dialog = next(w for w in app.topLevelWidgets() if isinstance(w, AnalysisSetupDialog) and w.isVisible())

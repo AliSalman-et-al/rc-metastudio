@@ -4,7 +4,6 @@ import sys
 import json
 from pathlib import Path
 import subprocess
-from typing import cast
 
 import pytest
 
@@ -36,9 +35,9 @@ def test_workspace_shows_outcome_navigation_after_open(qapp):
         assert not window.sheet_strip.isVisible()
         assert window.open(str(ROOT / "tests/fixtures/desktop-projects/amino.rcms"))
         qapp.processEvents()
-        assert window.sheet_tabs.isVisible()
+        assert window.sheet_strip.tabs.isVisible()
         assert window.tableView.isVisible()
-        assert window.add_sheet_button.toolTip() == "Add outcome"
+        assert window.sheet_strip.add_button.toolTip() == "Add outcome"
         assert [action.text() for action in window.menuMetric.actions()] == [
             "Two-arm effect measures",
             "One-arm effect measures",
@@ -57,10 +56,7 @@ def test_workspace_shows_outcome_navigation_after_open(qapp):
 
 def test_direct_table_view_mutation_is_checkpointed_for_one_undo(qapp):
     from rc_metastudio.project import model as analysis_dataset
-    from rc_metastudio.workspace import table_model as dataset_table_model
-    from rc_metastudio import main_window
-    from rc_metastudio.project import adapter as project_adapter
-    from rc_metastudio.workspace import session as workspace_session
+    from rc_metastudio.main_window import MainWindow
     from rc_metastudio.analysis.catalog import BINARY
 
     from rc_metastudio.project.study import AnalysisUnit
@@ -68,36 +64,20 @@ def test_direct_table_view_mutation_is_checkpointed_for_one_undo(qapp):
         analysis_dataset.Arm(ArmId("a"), "Group A"), analysis_dataset.Arm(ArmId("b"), "Group B")])
     sheet.rows = [analysis_dataset.StudyRow(RowId(str(i)), label, AnalysisUnit(sheet))
                   for i, label in enumerate(("Beta", "Alpha"), 1)]
-    dataset = analysis_dataset.Dataset(sheets=[sheet])
-    model = dataset_table_model.DatasetTableModel(dataset=dataset, add_blank_study=False)
-    initial = project_adapter.RuntimeProject(
-        dataset=model.dataset,
-        current_sheet_id=model.current_sheet_id,
-    )
-
-    class BoundaryOwner:
-        def __init__(self):
-            self.model = model
-            self.workspace = workspace_session.WorkspaceSession(
-                project_adapter.runtime_project_to_document(initial)
-            )
-
-        def _update_project_identity(self):
-            pass
-
-    owner = BoundaryOwner()
-    model.current_sheet.rows.reverse()
-    model.reset_model()
-    main_window.MainWindow.data_dirtied(cast(main_window.MainWindow, owner))
-    assert [study.label for study in model.current_sheet.rows] == ["Alpha", "Beta"]
-    assert owner.workspace.undo() is True
-    runtime = owner.workspace.runtime
-    assert runtime is not None
-    assert [study.label for study in runtime.dataset.sheets[0].rows] == [
-        "Beta",
-        "Alpha",
-    ]
-    assert owner.workspace.undo() is False
+    window = MainWindow()
+    try:
+        window._start_unnamed_project(analysis_dataset.Dataset(sheets=[sheet]))
+        sheet.rows.reverse()
+        window.model.reset_model()
+        window.data_dirtied()
+        assert [study.label for study in window.model.current_sheet.rows] == ["Alpha", "Beta"]
+        window.undo()
+        assert [study.label for study in window.model.current_sheet.rows] == ["Beta", "Alpha"]
+        assert not window.workspace.can_undo
+    finally:
+        window.hide()
+        window.deleteLater()
+        qapp.processEvents()
 
 
 def test_navigating_to_a_sheet_with_default_confidence_keeps_project_clean(qapp, tmp_path):
@@ -115,7 +95,7 @@ def test_navigating_to_a_sheet_with_default_confidence_keeps_project_clean(qapp,
     window = MainWindow()
     try:
         assert window.open(source, raise_on_error=True)
-        window.sheet_tabs.setCurrentIndex(1)
+        window.sheet_strip.tabs.setCurrentIndex(1)
         assert window.model.current_outcome_name == "Second"
         assert window.confidence_button.text() == "95% CI…"
         assert not window.workspace.is_dirty and not window.workspace.can_undo
@@ -137,7 +117,7 @@ def test_main_inherits_fonts_and_navigation_icons_from_active_style(qapp):
             window,
             window.centralwidget,
             window.menu_file,
-            window.sheet_tabs,
+            window.sheet_strip.tabs,
             window.confidence_button,
         ):
             assert widget.font().family() == inherited_family

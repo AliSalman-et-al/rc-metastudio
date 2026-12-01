@@ -74,7 +74,7 @@ def test_blank_factor_moderator_requires_exclusion_confirmation(missing):
     from rc_metastudio.project import adapter as project_adapter
     from rc_metastudio.workspace.table_model import DatasetTableModel
     from tests.project_fixtures import multi_arm_project
-    model = DatasetTableModel(dataset=project_adapter.project_to_dataset(multi_arm_project('binary')), add_blank_study=False)
+    model = DatasetTableModel(project_adapter.project_to_dataset(multi_arm_project('binary')), add_blank_study=False)
     row = model.current_sheet.rows[0]
     row.include = True
     row.covariate_values['moderator'] = missing

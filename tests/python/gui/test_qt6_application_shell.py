@@ -394,7 +394,7 @@ def test_failed_effect_projection_keeps_workspace_selection_and_history(
     try:
         assert window.open(str(path), raise_on_error=True)
         initial_id = window.model.current_sheet_id
-        initial_tab = window.sheet_tabs.currentIndex()
+        initial_tab = window.sheet_strip.tabs.currentIndex()
         initial_ci = window.confidence_button.text()
 
         def select_requested():
@@ -402,7 +402,7 @@ def test_failed_effect_projection_keeps_workspace_selection_and_history(
                 next(action for action in window._metric_actions.actions()
                      if action.data() == "RR").trigger()
             else:
-                window.sheet_tabs.setCurrentIndex(1)
+                window.sheet_strip.tabs.setCurrentIndex(1)
 
         scale = r_operations.binary_convert_scale
 
@@ -417,7 +417,7 @@ def test_failed_effect_projection_keeps_workspace_selection_and_history(
 
         assert errors == ["RR display conversion failed"]
         assert window.model.current_sheet_id == initial_id
-        assert window.sheet_tabs.currentIndex() == initial_tab
+        assert window.sheet_strip.tabs.currentIndex() == initial_tab
         assert window.workspace.runtime.current_sheet_id == initial_id
         assert window.model.current_effect == "OR"
         assert window._metric_actions.checkedAction().data() == "OR"
@@ -429,7 +429,7 @@ def test_failed_effect_projection_keeps_workspace_selection_and_history(
         assert window.model.current_effect == "RR"
         assert window.workspace.runtime.current_sheet_id == window.model.current_sheet_id
         if change == "sheet":
-            assert window.sheet_tabs.currentIndex() == 1
+            assert window.sheet_strip.tabs.currentIndex() == 1
             assert window.confidence_button.text() == "90% CI…"
             assert not window.workspace.is_dirty
             assert not window.workspace.can_undo
@@ -1019,10 +1019,10 @@ def test_late_cross_family_open_failure_restores_projected_controls_both_directi
     def projected_controls(window):
         return (
             window.confidence_button.text(),
-            window.sheet_tabs.currentIndex(),
+            window.sheet_strip.tabs.currentIndex(),
             tuple(
-                (window.sheet_tabs.tabText(index), window.sheet_tabs.tabData(index))
-                for index in range(window.sheet_tabs.count())
+                (window.sheet_strip.tabs.tabText(index), window.sheet_strip.tabs.tabData(index))
+                for index in range(window.sheet_strip.tabs.count())
             ),
             window.menuMetric.isEnabled(),
             tuple(

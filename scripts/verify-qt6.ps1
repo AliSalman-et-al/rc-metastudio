@@ -35,9 +35,6 @@ function Invoke-NativeRemainingSurfaceSmoke {
     Invoke-NativeSmokeCommand -Label "Native Qt6 remaining-surface smoke" -Command @(
         "uv", "run", "python", "scripts/native_remaining_surfaces_smoke.py"
     )
-    Invoke-NativeSmokeCommand -Label "Native Qt6 remaining-surface evidence validation" -Command @(
-        "uv", "run", "python", "scripts/native_remaining_surfaces_smoke.py", "--validate-only"
-    )
 }
 
 $previousTypingReceipt = $env:RCMS_TYPING_RECEIPT
@@ -73,7 +70,6 @@ try {
     if ($typingExitCode -ne 0) { throw "Repository-wide strict type verification failed." }
     $env:RCMS_TYPING_RECEIPT = $typingOutput[-1]
 
-
     if ($Section -eq "RemainingSurfaces") {
         uv run pytest -W error @remainingSurfaceTests
         if ($LASTEXITCODE -ne 0) { throw "Qt6 remaining-surface tests failed." }
@@ -92,7 +88,10 @@ try {
         return
     }
 
-    uv run pytest -W error @coreGuiTests
+    $guiParallel = @()
+    $guiWorkers = [Math]::Min(3, [Math]::Max(1, [Environment]::ProcessorCount - 1))
+    if ($guiWorkers -gt 1) { $guiParallel = @("--dist", "loadfile", "-n", "$guiWorkers") }
+    uv run pytest -W error @guiParallel @coreGuiTests
     if ($LASTEXITCODE -ne 0) { throw "Qt6 core GUI tests failed." }
     if ($Section -eq "Full") {
         uv run pytest -W error @remainingSurfaceTests
@@ -114,17 +113,11 @@ try {
         Invoke-NativeSmokeCommand -Label "Native Qt6 calculator smoke" -Command @(
             "uv", "run", "python", "scripts/native_calculator_smoke.py"
         )
-        Invoke-NativeSmokeCommand -Label "Native Qt6 calculator evidence validation" -Command @(
-            "uv", "run", "python", "scripts/native_calculator_smoke.py", "--validate-only"
-        )
         Invoke-NativeSmokeCommand -Label "Native Qt6 analysis workflow smoke" -Command @(
             "uv", "run", "python", "scripts/native_analysis_smoke.py"
         )
         Invoke-NativeSmokeCommand -Label "Native Qt6 Results fractional-scale smoke" -Command @(
             "uv", "run", "python", "scripts/native_results_smoke.py"
-        )
-        Invoke-NativeSmokeCommand -Label "Native Qt6 Results evidence validation" -Command @(
-            "uv", "run", "python", "scripts/native_results_smoke.py", "--validate-only"
         )
         if ($Section -eq "Full") { Invoke-NativeRemainingSurfaceSmoke }
         Invoke-NativeSmokeCommand -Label "Native R-load teardown smoke" -Command @(

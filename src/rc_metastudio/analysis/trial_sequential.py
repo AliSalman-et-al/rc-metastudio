@@ -15,6 +15,7 @@ from rc_metastudio.results.plot_defaults import FUNNEL_STYLE_PRESETS, FunnelStyl
 from rc_metastudio.qt_object_guard import required
 
 if TYPE_CHECKING:
+    from rc_metastudio.analysis.study_selection import AnalysisSheet
     from rc_metastudio.workspace.table_model import DatasetTableModel
 
 TSA_TITLE = "Trial sequential analysis"
@@ -104,7 +105,7 @@ class TsaRequest:
 
     @classmethod
     def from_sheet(
-        cls, model: "DatasetTableModel", options: TsaOptions, *, fit: PooledAnalysis | None = None,
+        cls, model: "AnalysisSheet | DatasetTableModel", options: TsaOptions, *, fit: PooledAnalysis | None = None,
     ) -> "TsaRequest":
         sheet = required(model.current_sheet, "active outcome")
         saved = sheet.settings.get("analysis", {})
@@ -266,9 +267,9 @@ class TsaRun:
 
 class TsaService:
     def __init__(self) -> None:
-        self._prepared: tuple[DatasetTableModel, TsaRequest, r_operations.WorkerTsaInputs] | None = None
+        self._prepared: tuple[AnalysisSheet | DatasetTableModel, TsaRequest, r_operations.WorkerTsaInputs] | None = None
 
-    def preview(self, model: "DatasetTableModel", request: TsaRequest) -> TsaPreview:
+    def preview(self, model: "AnalysisSheet | DatasetTableModel", request: TsaRequest) -> TsaPreview:
         self._prepared = None
         fields, prepared = r_operations.preview_trial_sequential_analysis(
             model, request.family, request.metric, request.to_mapping(),
@@ -276,13 +277,13 @@ class TsaService:
         self._prepared = model, request, prepared
         return TsaPreview.from_mapping(fields)
 
-    def _prepare_for(self, model: "DatasetTableModel", request: TsaRequest) -> r_operations.WorkerTsaInputs:
+    def _prepare_for(self, model: "AnalysisSheet | DatasetTableModel", request: TsaRequest) -> r_operations.WorkerTsaInputs:
         if self._prepared is None or self._prepared[:2] != (model, request):
             self.preview(model, request)
         assert self._prepared is not None
         return self._prepared[2]
 
-    def start_worker_conclusion(self, model: "DatasetTableModel", request: TsaRequest,
+    def start_worker_conclusion(self, model: "AnalysisSheet | DatasetTableModel", request: TsaRequest,
                                 accrued: float, ris: float, deliver) -> Callable[[], None]:
         prepared = self._prepare_for(model, request)
 
@@ -294,7 +295,7 @@ class TsaService:
 
         return prepared.conclusion(completed)
 
-    def run(self, model: "DatasetTableModel", request: TsaRequest) -> TsaRun:
+    def run(self, model: "AnalysisSheet | DatasetTableModel", request: TsaRequest) -> TsaRun:
         path = f"trial-sequential-{uuid4().hex}.svg"
         prepared = self._prepare_for(model, request)
         fields, sections = r_operations.run_trial_sequential_analysis(

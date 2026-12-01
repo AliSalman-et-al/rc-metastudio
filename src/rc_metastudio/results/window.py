@@ -1708,13 +1708,7 @@ class ResultsWindow(QMainWindow, Ui_ResultsWindow):
     def _plot_export_options(self, artifact):
         from rc_metastudio.results.plot_export import PlotExportDialog
         geometry = self.plot_service.export_geometry(artifact.display_path(), artifact.capability, artifact.params_path)
-        dialog = PlotExportDialog(
-            artifact.export_formats(), geometry.width, geometry.height, self,
-            resizable=bool(artifact.params_path), text_per_inch=geometry.text_per_inch,
-            forest_geometry=geometry.forest_measurement,
-            check_layout=geometry.check_layout,
-            native_dpi=geometry.native_dpi,
-        )
+        dialog = PlotExportDialog(artifact.export_formats(), geometry, self, resizable=bool(artifact.params_path))
         return dialog.selection() if dialog.exec() else None
 
     def save_image_as(self, artifact, unscaled_image=None, format=None):
@@ -1773,9 +1767,7 @@ class ResultsWindow(QMainWindow, Ui_ResultsWindow):
         elif options is not None:
             self.plot_service.export_sized(
                 capability=artifact.capability, params_path=artifact.params_path, output_path=destination,
-                width=options.width, height=options.height, dpi=options.dpi,
-                include_title=options.include_title, geometry=options.forest_dimensions,
-                paginate_pdf=options.paginate_pdf,
+                selection=options,
             )
         else:
             self.plot_service.export(

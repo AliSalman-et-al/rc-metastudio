@@ -2,52 +2,32 @@
 """Publication export controls and physical size validation."""
 
 import math
-from dataclasses import dataclass
-from collections.abc import Callable
 
 from PyQt6.QtCore import QSettings, QSignalBlocker, QTimer
 from rc_metastudio.qt_object_guard import required
 from rc_metastudio.r_runtime import AnalysisBackendUnavailableError
 from PyQt6.QtWidgets import QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLabel, QPushButton, QSpinBox
 
-from rc_metastudio.results.plot_geometry import A4_CONTENT_HEIGHT_INCHES, raster_dpi_limit
+from rc_metastudio.results.plot_geometry import raster_dpi_limit
+from rc_metastudio.results.plot_service import PlotExportGeometry, PlotExportLayout, PlotExportSelection
 from rc_metastudio.settings import load_plot_export_format, save_plot_export_format
 
 
-@dataclass(frozen=True, slots=True)
-class PlotExportSelection:
-    extension: str
-    width: float
-    height: float
-    dpi: int
-    include_title: bool
-    paginate_pdf: bool
-    forest_dimensions: tuple[float, float] | None
-
-
 class PlotExportDialog(QDialog):
-    def __init__(self, formats, width: float, height: float, parent=None, *,
-                 resizable: bool = True, native_dpi: int = 96,
-                 text_per_inch: tuple[float, float] = (0, 0),
-                 forest_geometry: Callable[[float, bool], tuple[float, float] | None] | None = None,
-                 check_layout: Callable[[float, bool], None] | None = None):
+    def __init__(self, formats, geometry: PlotExportGeometry, parent=None, *, resizable: bool = True):
         super().__init__(parent)
         self.setWindowTitle('Export plot')
         self.setMinimumWidth(360)
-        self.ratio = height / width
         self.resizable = resizable
-        self.text_per_inch = text_per_inch
-        self._forest_geometry = forest_geometry
-        self._check_layout = check_layout
-        self.forest_dimensions: tuple[float, float] | None = None
-        self._minimum_mm = 0.0
+        self._export_geometry = geometry
+        self.measured_layout: PlotExportLayout | None = None
         self._layout_error = ""
         self._measuring = False
         self._measure_timer = QTimer(self)
         self._measure_timer.setSingleShot(True)
         self._measure_timer.setInterval(150)
         self._measure_timer.timeout.connect(self._measure_width)
-        self._width_inches = width
+        self._width_inches = geometry.width
         layout = QFormLayout(self)
         layout.setContentsMargins(24, 24, 24, 24)
         self.format_control = QComboBox(self)
@@ -71,12 +51,12 @@ class PlotExportDialog(QDialog):
         self.height_label = QLabel(self)
         layout.addRow('Height', self.height_label)
         self.dpi = QSpinBox(self)
-        self.dpi.setRange(72 if resizable else 1, max(1200, native_dpi))
+        self.dpi.setRange(72 if resizable else 1, max(1200, geometry.native_dpi))
         try:
             saved_dpi = int(float(str(QSettings().value('export/dpi', 600))))
         except (ValueError, OverflowError):
             saved_dpi = 600
-        self.dpi.setValue(saved_dpi if resizable else native_dpi)
+        self.dpi.setValue(saved_dpi if resizable else geometry.native_dpi)
         layout.addRow('Resolution (DPI)', self.dpi)
         self.dpi.valueChanged.connect(self._refresh)
         self.format_control.currentIndexChanged.connect(self._refresh)
@@ -116,7 +96,7 @@ class PlotExportDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addRow(buttons)
         self._measure_width()
-        if self._forest_geometry is not None and self._width_inches * 25.4 < self._minimum_mm:
+        if self._export_geometry.is_forest and self._width_inches * 25.4 < self._minimum_mm:
             with QSignalBlocker(self.width_control):
                 self.width_control.setValue(self._readable_width_value())
             self._width_inches = self.width_control.value() / self.unit_factor()
@@ -137,7 +117,7 @@ class PlotExportDialog(QDialog):
         self._width_changed()
 
     def _width_changed(self):
-        if self._forest_geometry is not None or self._check_layout is not None:
+        if self._export_geometry.measure is not None:
             self._measure_timer.start()
         self._refresh()
 
@@ -146,13 +126,12 @@ class PlotExportDialog(QDialog):
             self._measure_timer.start()
             return
         self._layout_error = ""
-        self.forest_dimensions = None
-        self._minimum_mm = 0.0
-        if self._forest_geometry is not None or self._check_layout is not None:
+        self.measured_layout = None
+        if self._export_geometry.measure is not None:
             self._measuring = True
             self._refresh()
             try:
-                self._measure_layout()
+                self.measured_layout = self._export_geometry.layout(self._width_inches, self.include_title.isChecked())
             except AnalysisBackendUnavailableError:
                 self._layout_error = "Could not measure the plot because the analysis backend is unavailable."
             except Exception as error:
@@ -163,21 +142,19 @@ class PlotExportDialog(QDialog):
                 self._measuring = False
         self._refresh()
 
-    def _measure_layout(self):
-        width, include_title = self._width_inches, self.include_title.isChecked()
-        if self._check_layout is not None:
-            self._check_layout(width, include_title)
-        elif self._forest_geometry is not None:
-            dimensions = self._forest_geometry(width, include_title)
-            if dimensions is None:
-                raise ValueError("Plot layout is unavailable.")
-            self.forest_dimensions = dimensions
-            self._minimum_mm = math.ceil(dimensions[1] * 254 - 1e-9) / 10
+    @property
+    def _minimum_mm(self) -> float:
+        return self.measured_layout.minimum_mm if self.measured_layout is not None else 0.0
+
+    def _layout_at(self, width: float) -> PlotExportLayout:
+        if self.measured_layout is not None and (self._export_geometry.is_forest or width == self._width_inches):
+            return self.measured_layout
+        return self._export_geometry.scaled_layout(width)
 
     def _readable_width_mm(self) -> float:
-        if self._forest_geometry is not None:
+        if self._export_geometry.is_forest:
             return self._minimum_mm
-        rate = self.text_per_inch[self.include_title.isChecked()]
+        rate = self._export_geometry.text_per_inch[self.include_title.isChecked()]
         return math.ceil(6 * 25.4 / rate) if rate else 0
 
     def _readable_width_value(self) -> float:
@@ -187,7 +164,7 @@ class PlotExportDialog(QDialog):
         self.width_control.setValue(self._readable_width_value())
 
     def _largest_dpi(self, width: float) -> int:
-        height = self.forest_dimensions[0] if self.forest_dimensions is not None else width * self.ratio
+        height = self._layout_at(width).height
         return raster_dpi_limit(width, height, self.dpi.maximum())
 
     def _refresh(self):
@@ -197,9 +174,8 @@ class PlotExportDialog(QDialog):
         self.height_label.setText("Measuring…" if pending else f'{height * self.unit_factor():.2f} {self.units.currentText()}')
         raster = self.format_control.currentData() in ('png', 'tiff')
         self._refresh_save_controls(dpi, blocked=blocked, raster=raster)
-        self.paginate_pdf.setVisible(self.resizable and self._forest_geometry is not None
-                                     and self.format_control.currentData() == "pdf"
-                                     and not blocked and height > A4_CONTENT_HEIGHT_INCHES)
+        self.paginate_pdf.setVisible(self.resizable and self._layout_at(width).can_paginate
+                                     and self.format_control.currentData() == "pdf" and not blocked)
         self.dpi.setEnabled(self.resizable and raster)
         self.pixel_label.setVisible(raster and not blocked)
         self.pixel_label.setText(f'{math.ceil(width * dpi):,} × {math.ceil(height * dpi):,} pixels')
@@ -219,13 +195,13 @@ class PlotExportDialog(QDialog):
         units = self.units.currentText()
         target_width = self._readable_width_value()
         target = f"{target_width:.2f}".rstrip("0").rstrip(".") + f" {units}"
-        if self._forest_geometry is not None:
+        if self._export_geometry.is_forest:
             self.legibility_warning.setVisible(self._minimum_mm > 0)
             self.legibility_warning.setText(f"Minimum width for this figure: {target}")
             self.use_readable_width.setVisible(not pending and width * 25.4 + 1e-8 < self._minimum_mm)
             self.use_readable_width.setText(f"Use {target}")
             return
-        smallest = self._width_inches * self.text_per_inch[self.include_title.isChecked()]
+        smallest = self._width_inches * self._export_geometry.text_per_inch[self.include_title.isChecked()]
         warn = self.resizable and 0 < smallest < 6
         self.legibility_warning.setVisible(warn)
         self.use_readable_width.setVisible(warn and target_width <= self.width_control.maximum()
@@ -240,14 +216,14 @@ class PlotExportDialog(QDialog):
 
     def dimensions(self) -> tuple[float, float, int]:
         width = self._width_inches
-        height = self.forest_dimensions[0] if self.forest_dimensions is not None else width * self.ratio
+        height = self._layout_at(width).height
         return width, height, self.dpi.value()
 
     def selection(self) -> PlotExportSelection:
-        width, height, dpi = self.dimensions()
+        width = self._width_inches
         return PlotExportSelection(
-            self.format_control.currentData(), width, height, dpi,
-            self.include_title.isChecked(), self.paginate_pdf.isChecked(), self.forest_dimensions,
+            self.format_control.currentData(), width, self._layout_at(width), self.dpi.value(),
+            self.include_title.isChecked(), self.paginate_pdf.isChecked(),
         )
 
     def accept(self):

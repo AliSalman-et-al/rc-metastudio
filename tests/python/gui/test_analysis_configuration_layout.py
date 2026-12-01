@@ -28,6 +28,7 @@ class _AnalysisModel(object):
         return self.current_sheet.name
 
     arm_names = ["A", "B"]
+    confidence_multiplier = 1.96
 
     def get_current_data_subtype(self):
         return None
@@ -378,11 +379,11 @@ def test_diagnostic_reitsma_method_layout_and_meta_regression_uses_joint_mode(
                 {"version": 1, "sections": []}
             ),
         )
-        monkeypatch.setattr(dialog, "_with_result_identity", lambda result: result)
+        monkeypatch.setattr(analysis_setup_dialog.ConfiguredAnalysis, "_with_result_identity", lambda self, result: result)
         monkeypatch.setattr(
             dialog,
             "_run_analysis",
-            lambda operation, *_args, **_kwargs: operation(),
+            lambda requests, *, studies, covariates: dialog._capture_analysis(requests, studies, covariates).execute(),
         )
         dialog.run_meta_regression()
         request = requests[0][3]
@@ -1153,22 +1154,17 @@ def test_manuscript_counts_and_correction_describe_only_fitted_studies(qapp, mon
     model = _AnalysisModel("binary")
     sheet = analysis_dataset.Sheet(
         SheetId("counts"), "Outcome", analysis_catalog.BINARY,
-        arms=[analysis_dataset.Arm(ArmId("a"), "Group A"), analysis_dataset.Arm(ArmId("b"), "Group B")],
+        arms=[analysis_dataset.Arm(ArmId("a"), "A"), analysis_dataset.Arm(ArmId("b"), "B")],
     )
-    kept, missing = (
-        analysis_dataset.StudyRow(RowId(name), name, AnalysisUnit(sheet))
-        for name in ("kept", "missing")
-    )
-    monkeypatch.setattr(model, "get_current_arm_key", lambda: tuple(kept.analysis_unit.arms_by_id), raising=False)
-    monkeypatch.setattr(model, "get_studies", lambda only_if_included=True: [kept, missing])
-    def raw(only_these_studies=None):
-        return [[1, 20, 2, 30]] if only_these_studies == [kept.id] else [[1, 20, 2, 30], [0, 100, 0, 200]]
-    monkeypatch.setattr(model, "get_current_raw_data", raw, raising=False)
+    kept = analysis_dataset.StudyRow(RowId("kept"), "kept", AnalysisUnit(sheet, raw_data=[[1, 20], [2, 30]]))
+    missing = analysis_dataset.StudyRow(RowId("missing"), "missing", AnalysisUnit(sheet, raw_data=[[0, 100], [0, 200]]))
+    sheet.rows.extend((kept, missing))
+    model.current_sheet = sheet
     dialog = analysis_setup_dialog.AnalysisSetupDialog(model, confidence_level=95.0)
     try:
-        dialog._executed_studies = (kept,)
-        assert dict(dialog._manuscript_model_info()) == {"Studies (k)": "1", "Participants in A": "20", "Participants in B": "30"}
-        context = dialog._result_context({"adjust": .5, "to": "only0"})
+        configured = dialog._capture_analysis(dialog.analysis_requests(), (kept,), ())
+        assert dict(configured._manuscript_model_info()) == {"Studies (k)": "1", "Participants in A": "20", "Participants in B": "30"}
+        context = configured._result_context({"adjust": .5, "to": "only0"})
         assert "1 study was included (20 participants in A, 30 in B); 1 study was excluded" in context
         assert "100" not in context and "correction" not in context
     finally:

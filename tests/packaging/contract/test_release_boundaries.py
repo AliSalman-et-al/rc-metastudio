@@ -115,6 +115,7 @@ hdiutil() {
     [
         ("src/removed.py", "docs/moved.txt", "pull_request", False, {"qt6-verification", "remaining-surface-verification", "source-fast-targets", "full-r-stack"}),
         ("", "docs/maintaining.md", "pull_request", False, set()),
+        ("", "scripts/native_capture.py", "pull_request", False, {"qt6-verification", "remaining-surface-verification"}),
         ("", "src/rc_metastudio/calculators/binary_dialog.py", "pull_request", True, {"qt6-verification", "remaining-surface-verification", "source-fast-targets", "full-r-stack"}),
         ("", "r/RCMetaR/R/binary_methods.R", "push", False, {"source-fast-targets", "full-r-stack"}),
         ("", "packaging/app.spec", "pull_request", True, {"windows-package-qualification"}),
@@ -147,14 +148,19 @@ def test_input_classification_executes_workflow(tmp_path, old, new, event, draft
         parts = json.loads(fields["r-stack-parts"])
         assert parts and all(row["scenarios"] for row in parts)
     if new.startswith("r/"):
-        assert {row["part"] for row in json.loads(fields["r-stack-parts"])} == {"checks", "1", "2", "3"}
+        assert {row["part"] for row in json.loads(fields["r-stack-parts"])} == {"checks", "1", "2", "3", "4", "5", "6"}
 
 
-@pytest.mark.parametrize("selected,result,passes", [(False, "skipped", True), (True, "success", True), (True, "skipped", False), (True, "failure", False)])
-def test_verification_gate_requires_selected_jobs(tmp_path, selected, result, passes):
+@pytest.mark.parametrize("selected,result,quick,passes", [
+    (False, "skipped", "success", True), (True, "success", "success", True),
+    (True, "skipped", "success", False), (True, "failure", "success", False),
+    (True, "success", "failure", False),
+])
+def test_verification_gate_requires_selected_jobs(tmp_path, selected, result, quick, passes):
     steps = workflow("fast-verification")["jobs"]["fast-verification-gate"]["steps"]
     step = next(step for step in steps if "JOB_RESULTS" in step.get("env", {}))
     required = dict.fromkeys(("change-classifier", "quick", "code-health"), {"result": "success"})
+    required["quick"] = {"result": quick}
     observation = shell_step(step, tmp_path, {
         "toJSON(needs)": json.dumps(required | {"full-r-stack": {"result": result}}),
         "needs.change-classifier.outputs.lanes": json.dumps(["full-r-stack"] if selected else []),

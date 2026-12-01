@@ -21,7 +21,6 @@ from PyQt6.QtWidgets import (
 )
 
 import copy
-import math
 import re
 from uuid import uuid4
 from collections.abc import Callable, Sequence
@@ -36,8 +35,11 @@ from rc_metastudio.analysis import (
     requests as analysis_adapter,
 )
 from rc_metastudio.results import plot_capabilities
+from rc_metastudio.project.adapter import RuntimeProject
 from rc_metastudio.project.model import PooledAnalysis
-from rc_metastudio.results.contract import AnalysisResult, normalize_analysis_result
+from rc_metastudio.results.contract import AnalysisResult
+from rc_metastudio.analysis.run import ConfiguredAnalysis
+from rc_metastudio.analysis.study_selection import AnalysisSheet
 from rc_metastudio.analysis.method_labels import (
     diagnostic_metric_group_display_label,
     parameter_description,
@@ -48,7 +50,7 @@ from rc_metastudio.results.plot_defaults import apply_default_forest_arm_labels
 from rc_metastudio.results.plot_style_controls import (
     configure_plot_style, load_plot_style, selected_plot_style,
 )
-from rc_metastudio.analysis.study_selection import fit_raw_rows, raw_data_is_complete
+from rc_metastudio.analysis.study_selection import raw_data_is_complete
 from rc_metastudio.results.plot_text import (
     configure_plot_text_inputs,
     plot_axis_label_params,
@@ -58,7 +60,6 @@ from rc_metastudio.results.plot_text import (
 from rc_metastudio.analysis.catalog import (
     ALL_METRIC_NAMES, CONTINUOUS, DIAGNOSTIC_METRIC_GROUPS, ONE_ARM_METRICS,
     REITSMA_METHOD,
-    TWO_ARM_METRICS,
 )
 from rc_metastudio.analysis.validation import ANALYSIS_DIGITS_MAX, ANALYSIS_DIGITS_MIN, ANALYSIS_NON_NEGATIVE_FLOAT_PARAMS, ANALYSIS_NUMERIC_MAX, ANALYSIS_NUMERIC_MIN, CONFIDENCE_LEVEL_DISPLAY_MAX, parse_plot_bound, is_valid_plot_tick_list, validate_analysis_digits, validate_analysis_float, validate_confidence_level, validate_correction_factor
 from rc_metastudio.qt_object_guard import required
@@ -353,12 +354,16 @@ class AnalysisSetupDialog(QDialog, Ui_AnalysisSetupDialog):
             if name in parameters:
                 checkbox.setChecked(_bool_plot_param(parameters[name], True))
 
-    def _change_settings_callback(self, source_sheet: "Sheet | None"):
-        model = self.model.snapshot_for_analysis()
+    def _change_settings_callback(self, source_sheet: "Sheet | None", configured: ConfiguredAnalysis):
+        from rc_metastudio.project.model import Dataset
+        from rc_metastudio.workspace.table_model import DatasetTableModel
+
+        sheet = configured.model.current_sheet
+        dataset = Dataset(self.model.dataset.title, self.model.dataset.notes, [sheet])
         saved_parameters = copy.deepcopy(self.current_param_vals)
         saved = dict(method=self.current_method, parameters=saved_parameters,
-                     covariates=[cov['name'] for cov in self._selected_covariates()] if self.is_meta_regression else [],
-                     fixed_effects=self.fixed_effects_radio.isChecked())
+                     covariates=[cov["name"] for cov in configured.covariates],
+                     fixed_effects=configured.fixed_effects)
         if self._combined_diagnostic:
             saved["lr_dor"] = (self.lr_dor_panel.method, copy.deepcopy(self.lr_dor_panel.params))
         parent = self.parentWidget()
@@ -368,6 +373,7 @@ class AnalysisSetupDialog(QDialog, Ui_AnalysisSetupDialog):
         confidence = self.current_param_vals.get("conf.level", self.confidence_level)
 
         def reopen(plot_params: dict[str, object], origin: QtWidgets.QWidget):
+            model = DatasetTableModel(RuntimeProject(copy.deepcopy(dataset), sheet.id), add_blank_study=False)
             restored = copy.deepcopy(saved)
             parameters = copy.deepcopy(saved_parameters)
             if plot_params:
@@ -764,21 +770,10 @@ class AnalysisSetupDialog(QDialog, Ui_AnalysisSetupDialog):
             selection.excluded_study_names
         ):
             return
-        self._executed_studies = selection.studies
-        request = self._meta_regression_request()
-        fixed_effects = self.fixed_effects_radio.isChecked()
-        def execute_regression() -> AnalysisResult:
-            result = analysis_adapter.execute_meta_regression_request(
-                self.model,
-                selection.studies,
-                tuple(selected_covariates),
-                request,
-                fixed_effects,
-                self.confidence_level,
-            )
-            return self._prepare_analysis_result(result)
-
-        self._run_analysis(execute_regression, regression_request=request)
+        self._run_analysis(
+            (self._meta_regression_request(),), studies=selection.studies,
+            covariates=tuple(selected_covariates),
+        )
 
     def _confirm_excluded_studies(self, names):
         excluded = ", ".join(names)
@@ -870,32 +865,31 @@ class AnalysisSetupDialog(QDialog, Ui_AnalysisSetupDialog):
         self._run_analysis()
 
     def execute_configured_analysis(self) -> AnalysisResult:
-        """Execute the current settings and prepare the result for presentation."""
-        return self._execute_requests(self.analysis_requests())
+        return self._capture_analysis(self.analysis_requests(), self.model.get_studies(), ()).execute()
 
-    def _execute_requests(self, requests: Sequence[AnalysisRequest]) -> AnalysisResult:
-        sheet = self.model.current_sheet
-        direction = ("", "")
-        if (sheet is not None and requests and requests[0].data_type != "diagnostic"
-                and requests[0].metric in TWO_ARM_METRICS):
-            direction = sheet.effect_direction_arms()
-        result = analysis_adapter.execute_analysis_requests(self.model, requests)
-        return self._prepare_analysis_result(result, direction)
-
-    def _prepare_analysis_result(
-        self, result: AnalysisResult, direction: tuple[str, str] = ("", ""),
-    ) -> AnalysisResult:
-        result = normalize_analysis_result(self._with_result_identity(result))
-        if all(direction) and any(
-            section.plot_kind in {"forest", "cumulative_forest", "leave_one_out_forest", "subgroup_forest"}
-            for section in result.sections
-        ):
-            return replace(result, manuscript_favours=direction)
-        return result
+    def _capture_analysis(self, requests, studies, covariates) -> ConfiguredAnalysis:
+        if not requests:
+            raise ValueError("No analysis requests were configured.")
+        model = AnalysisSheet.capture(
+            self.model, self.confidence_level, metric=self.model.current_effect or requests[0].metric,
+        )
+        selected = {study.id for study in studies}
+        rows = tuple(row for row in model.current_sheet.rows if row.id in selected)
+        fixed_effects = self.fixed_effects_radio.isChecked()
+        model_label = self.method_cbo_box.currentText()
+        if self.is_meta_regression and self.data_type != "diagnostic":
+            model_label = "Fixed-effect meta-regression" if fixed_effects else "Random-effects meta-regression"
+        return ConfiguredAnalysis(
+            model, requests, rows, self.analysis_type, self.confidence_level,
+            self.current_method, self._result_metric_label(), model_label,
+            copy.deepcopy(self._applied_parameters()),
+            tuple(copy.deepcopy(self._diagnostic_fit_details())),
+            copy.deepcopy(covariates), fixed_effects,
+        )
 
     def _run_analysis(
-        self, regression: Callable[[], AnalysisResult] | None = None, *,
-        regression_request: AnalysisRequest | None = None,
+        self, requests: tuple[AnalysisRequest, ...] | None = None, *,
+        studies: Sequence["StudyRow"] | None = None, covariates: tuple[dict, ...] = (),
     ):
         run_button = required(self.buttonBox.button(QDialogButtonBox.StandardButton.Ok), "Run analysis button")
         if not run_button.isEnabled():
@@ -908,19 +902,18 @@ class AnalysisSetupDialog(QDialog, Ui_AnalysisSetupDialog):
             from rc_metastudio.results.report import ManuscriptReport
 
             source_sheet = self._rerun_source_sheet or self.model.current_sheet
-            requests = self.analysis_requests() if regression is None else ()
-            missing_inputs = self._missing_analysis_inputs(
-                (regression_request,) if regression_request is not None else requests
-            )
+            if requests is None:
+                requests = self.analysis_requests()
+            selected = self.model.get_studies() if studies is None else studies
+            missing_inputs = self._missing_analysis_inputs(requests, selected)
             if missing_inputs:
                 self._show_analysis_error(missing_inputs)
                 return
-            result = regression() if regression is not None else self._execute_requests(requests)
-            if result is None:
-                return
+            configured = self._capture_analysis(requests, selected, covariates)
+            change_settings = self._change_settings_callback(source_sheet, configured)
             pooled_fit = self._pooled_fit_for_sheet(requests, source_sheet)
+            result = configured.execute()
             manuscript = ManuscriptReport.from_result(result)
-            change_settings = self._change_settings_callback(source_sheet)
             on_result = self._on_result
             if on_result is None:
                 raise RuntimeError("analysis configuration has no results owner")
@@ -962,8 +955,7 @@ class AnalysisSetupDialog(QDialog, Ui_AnalysisSetupDialog):
         if details:
             self.analysis_error_toggle.setFocus()
 
-    def _missing_analysis_inputs(self, requests: Sequence[AnalysisRequest]) -> str:
-        studies = self._manuscript_studies()
+    def _missing_analysis_inputs(self, requests: Sequence[AnalysisRequest], studies: Sequence["StudyRow"]) -> str:
         if not studies:
             return ("No studies are included. Select Include for at least one study with complete data."
                     if not self.model.get_studies() else "No included study has values for the selected covariates.")
@@ -1085,171 +1077,12 @@ class AnalysisSetupDialog(QDialog, Ui_AnalysisSetupDialog):
         except (TypeError, RuntimeError):
             pass
 
-    def _with_result_identity(self, result):
-        model_label = self.method_cbo_box.currentText()
-        if self.is_meta_regression and self.data_type != "diagnostic":
-            model_label = "Fixed-effect meta-regression" if self.fixed_effects_radio.isChecked() else "Random-effects meta-regression"
-        fits = self._diagnostic_fit_details()
-        applied_parameters = self._applied_parameters()
-        moderators = [cov['name'] for cov in self._selected_covariates()] if self.is_meta_regression else []
-        identity, details = analysis_identity.result_identity(
-            self.model, self.analysis_type, self._result_metric_label(),
-            model_label, applied_parameters, self.confidence_level,
-            moderators,
-            fits=fits,
-        )
-        context = self._result_context(applied_parameters)
-        from rc_metastudio.results.report import methods_prose
-        metric = self._result_metric_label()
-        if self.model.current_effect not in {"PFT", "YUQ", "YUY"}:
-            metric = metric[:1].lower() + metric[1:]
-        model = self._manuscript_model_label(model_label)
-        outcome = self.model.current_sheet.name
-        title = f"{outcome[:1].upper() + outcome[1:]}: {model} meta-analysis ({metric})"
-        methods = methods_prose(metric, model, applied_parameters,
-                                applied_parameters.get("conf.level", self.confidence_level),
-                                self.analysis_type, moderators, fits, result.inference_methods,
-                                missing_years=any(not study.year for study in self._manuscript_studies()))
-        correction = context.partition(". ")[2]
-        if correction:
-            methods += " " + correction
-            details += "\n" + correction
-        model_info = self._manuscript_model_info()
-        contributing = result.contributing_studies
-        included = len(self._manuscript_studies())
-        if contributing is not None and contributing < included:
-            model_info[:1] = [("Studies included", str(included)), ("Studies contributing", str(contributing))]
-        summary = context.split(". ")[0].rstrip(".") + "."
-        if contributing is not None and contributing < included:
-            summary += (f" {contributing} study contributed to the pooled estimate." if contributing == 1
-                        else f" {contributing} studies contributed to the pooled estimate.")
-        arms = self._manuscript_arms()
-        return replace(result, identity=identity, details=details,
-                       analysis_method=self.current_method,
-                       manuscript_context=summary,
-                       manuscript_title=title, manuscript_methods=methods,
-                       manuscript_metric=metric, manuscript_arms=tuple(arms),
-                       manuscript_model_info=tuple(model_info),
-                       manuscript_comparison=self._manuscript_comparison(arms))
-
-    def _manuscript_model_label(self, model_label):
-        if "random" in model_label.lower():
-            return "random-effects"
-        if "fixed" in model_label.lower():
-            return "fixed-effect"
-        return model_label
-
-    def _manuscript_comparison(self, arms):
-        if self.data_type == "diagnostic":
-            return "" if arms == ["Index test"] else "Index test: " + " / ".join(arms)
-        prefix = "Arm: " if self.model.current_effect in ONE_ARM_METRICS else "Comparison: "
-        return prefix + " / ".join(arms)
-
-    def _manuscript_arms(self) -> list[str]:
-        names = self.model.arm_names
-        return names[:1] if self.model.current_effect in ONE_ARM_METRICS else names
-
-    def _manuscript_studies(self):
-        return getattr(self, "_executed_studies", self.model.get_studies())
-
-    def _manuscript_raw_data(self):
-        studies = getattr(self, "_executed_studies", None)
-        if studies is None:
-            return self.model.get_current_raw_data()
-        return self.model.get_current_raw_data(only_these_studies=[study.id for study in studies])
-
-    def _manuscript_model_info(self):
-        model_info = [("Studies (k)", str(len(self._manuscript_studies())))]
-        for name, total in self._manuscript_participants():
-            label = (
-                "Participants" if self.model.current_effect in ONE_ARM_METRICS else f"Participants in {name}"
-            )
-            model_info.append((label, f"{total:g}"))
-        if self.data_type == "diagnostic":
-            model_info.extend(self._diagnostic_participants(self._manuscript_raw_data()))
-        return model_info
-
-    def _manuscript_participants(self) -> list[tuple[str, float]]:
-        if self.data_type not in ("binary", "continuous"):
-            return []
-        arms = self._manuscript_arms()
-        raw = self._manuscript_raw_data()
-        if not arms or not raw:
-            return []
-        indices = ((1, 3) if self.data_type == "binary" else (0, 3))[:len(arms)]
-        if any(len(row) <= index or not isinstance(row[index], (int, float))
-               or not math.isfinite(row[index]) for row in raw for index in indices):
-            return []
-        return [(name, sum(row[index] for row in raw))
-                for name, index in zip(arms, indices, strict=True)]
-
-    @staticmethod
-    def _diagnostic_participants(raw):
-        complete = [row for row in raw if len(row) == 4 and all(
-            isinstance(v, (int, float)) and math.isfinite(v) for v in row
-        )]
-        return [("Participants", f"{sum(sum(row) for row in complete):g}")] if complete and len(complete) == len(raw) else []
-
-
     def _applied_parameters(self):
-        applied_parameters = {key: value for key, value in self.current_param_vals.items()
-                              if key in self.current_params or key in {"cov_name", "cum_sequence"}}
+        applied = {key: value for key, value in self.current_param_vals.items()
+                   if key in self.current_params or key in {"cov_name", "cum_sequence"}}
         if self.is_meta_regression and self.data_type != "diagnostic" and self.fixed_effects_radio.isChecked():
-            applied_parameters.pop("rm.method", None)
-        return applied_parameters
-
-    def _result_context(self, applied_parameters):
-        included = len(self._manuscript_studies())
-        excluded = len(self.model.get_studies(only_if_included=False)) - included
-        context = f"In total, {included:,} " + ("study was included" if included == 1 else "studies were included")
-        participants = self._manuscript_participants()
-        if participants:
-            (name, total), *others = participants
-            if self.model.current_effect in ONE_ARM_METRICS:
-                context += f" ({total:,g} participants)"
-            else:
-                context += f" ({total:,g} participants in {name}"
-                context += "".join(f", {total:,g} in {name}" for name, total in others) + ")"
-        if excluded:
-            context += f"; {excluded:,} " + ("study was excluded" if excluded == 1 else "studies were excluded")
-        context += "."
-        return context + self._correction_context(applied_parameters)
-
-    def _correction_raw_data(self):
-        raw = self._manuscript_raw_data()
-        if self.data_type == "binary":
-            return fit_raw_rows(
-                self._manuscript_studies(), raw, self.model.current_effect,
-                self.model.get_current_arm_key(),
-            ) or []
-        return raw if all(raw_data_is_complete(row) for row in raw) else []
-
-    def _correction_context(self, applied_parameters):
-        if self.data_type not in ("binary", "diagnostic") or not applied_parameters.get("adjust"):
-            return ""
-        raw = self._correction_raw_data()
-        if not raw:
-            return ""
-        policy = applied_parameters.get("correction.policy", applied_parameters.get("to", "only0"))
-        zero = self._has_zero_cell(raw)
-        if policy in ("none", "None") or not (zero or policy in ("all", "All studies")):
-            return ""
-        label = {"only0": "studies with at least one zero cell", "all": "all studies",
-                 "if0all": "all studies because at least one study had a zero cell"}.get(policy, policy[:1].lower() + policy[1:])
-        if self.data_type == "binary":
-            from rc_metastudio.results.report import binary_correction_prose
-            double_zero = sum(len(row) == 4 and row[0] == 0 and row[2] == 0 for row in raw)
-            return " " + binary_correction_prose(
-                self.current_method, applied_parameters['adjust'], label, double_zero,
-                pool_correction=applied_parameters.get("pool.correction") == "TRUE",
-            )
-        return f" A continuity correction of {applied_parameters['adjust']} was applied to {label}."
-
-    def _has_zero_cell(self, raw):
-        if any(value == 0 for row in raw for value in row):
-            return True
-        return self.data_type == "binary" and any(
-            row[i] == row[i + 1] for row in raw for i in range(0, len(row) - 1, 2))
+            applied.pop("rm.method", None)
+        return applied
 
     def _diagnostic_fit_details(self):
         if self.data_type != "diagnostic" or self.is_meta_regression:

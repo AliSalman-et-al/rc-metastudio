@@ -16,7 +16,6 @@ $artifactDir = Join-Path $repoRoot "artifacts"
 $distRoot = Join-Path $repoRoot "build\windows-package\dist"
 $workRoot = Join-Path $repoRoot "build\windows-package\work"
 $appDir = Join-Path $distRoot "RCMetaStudio"
-$archiveStagingRoot = Join-Path $workRoot "zip-staging"
 
 function Write-Step {
     param([string]$Message)
@@ -56,7 +55,7 @@ function Copy-DirectoryTree {
     if (Test-Path $Destination) { Remove-Item -LiteralPath $Destination -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $Destination | Out-Null
 
-    robocopy $Source $Destination /MIR /NFL /NDL /NJH /NJS /NP | Out-Host
+    robocopy $Source $Destination /MIR /MT:8 /NFL /NDL /NJH /NJS /NP | Out-Host
     if ($LASTEXITCODE -gt 7) { throw "robocopy failed while copying '$Source' to '$Destination' with exit code $LASTEXITCODE." }
     $global:LASTEXITCODE = 0
 }
@@ -122,7 +121,7 @@ function Assert-AppLayout {
 }
 
 function Invoke-PackagedAppSmokeTest {
-    param([string]$Root)
+    param([string]$Root, [switch]$BatchSampleOpens)
     $exePath = Join-Path $Root "RCMetaStudio.exe"
     $samplePath = Join-Path $Root "sample_projects\Binary - Aminoglycoside dosing, Barza 1996.rcms"
     $smokeEvidencePath = Join-Path $Root "qualification\packaged-smoke.json"
@@ -156,6 +155,8 @@ function Invoke-PackagedAppSmokeTest {
         $startupExitCode = Invoke-BoundedPackageProcess -FilePath $exePath -ArgumentList @($quotedSamplePath)
         Remove-Item Env:RCMS_STARTUP_PROJECT_SMOKE -ErrorAction SilentlyContinue
         if ($startupExitCode -ne 0) { throw "Packaged startup project smoke test failed while opening '$samplePath' with exit code $startupExitCode." }
+        $sampleArgs = @()
+        if ($BatchSampleOpens) { $sampleArgs += "--batch-sample-opens" }
         & $PythonExe (Join-Path $repoRoot "scripts\assemble_packaged_smoke_evidence.py") `
             --workflow-observation $workflowObservationPath `
             --surface-records $surfaceDirectory `
@@ -164,7 +165,7 @@ function Invoke-PackagedAppSmokeTest {
             --sample-path $samplePath `
             --executable $exePath --runtime-probe $runtimeProbePath `
             --surface-directory $surfaceDirectory --log-path $smokeLogPath `
-            --output $smokeEvidencePath
+            --output $smokeEvidencePath @sampleArgs
         if ($LASTEXITCODE -ne 0) { throw "Packaged evidence assembly failed." }
         & $PythonExe (Join-Path $repoRoot "scripts\inspect_windows_deployment.py") finalize-smoke `
             --smoke-evidence $smokeEvidencePath --smoke-log $smokeLogPath
@@ -183,19 +184,18 @@ function Invoke-PackagedAppSmokeTest {
 }
 
 function Compress-AppDirectory {
-    param([string]$SourceDirectory, [string]$ArchiveStagingRoot, [string]$ArchiveRootDirectory, [string]$DestinationPath)
+    param([string]$SourceDirectory, [string]$ArchiveRootName, [string]$DestinationPath)
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    if (Test-Path $DestinationPath) { Remove-Item -LiteralPath $DestinationPath -Force }
-    if (Test-Path $tmpZipPath) { Remove-Item -LiteralPath $tmpZipPath -Force }
-    if (Test-Path $ArchiveStagingRoot) { Remove-Item -LiteralPath $ArchiveStagingRoot -Recurse -Force }
-    New-Item -ItemType Directory -Force -Path $ArchiveStagingRoot | Out-Null
-    Copy-DirectoryTree -Source $SourceDirectory -Destination $ArchiveRootDirectory
-    $archivePrefix = (Resolve-Path -LiteralPath $ArchiveStagingRoot).ProviderPath.TrimEnd('\') + '\'
-    $zip = [System.IO.Compression.ZipFile]::Open($tmpZipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+    $temporary = "$DestinationPath.tmp"
+    if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force }
+    $sourcePrefix = (Resolve-Path -LiteralPath $SourceDirectory).ProviderPath.TrimEnd('\') + '\'
+    $zip = [System.IO.Compression.ZipFile]::Open($temporary, [System.IO.Compression.ZipArchiveMode]::Create)
     try {
-        foreach ($item in Get-ChildItem -LiteralPath $ArchiveStagingRoot -Recurse -Force) {
-            $entryName = $item.FullName.Substring($archivePrefix.Length).Replace('\', '/')
+        $zip.CreateEntry("$ArchiveRootName/") | Out-Null
+        foreach ($item in Get-ChildItem -LiteralPath $SourceDirectory -Recurse -Force) {
+            $relative = $item.FullName.Substring($sourcePrefix.Length).Replace('\', '/')
+            $entryName = "$ArchiveRootName/$relative"
             if ($item.PSIsContainer) {
                 $zip.CreateEntry("$entryName/") | Out-Null
             }
@@ -205,7 +205,7 @@ function Compress-AppDirectory {
         }
     }
     finally { $zip.Dispose() }
-    Move-Item -LiteralPath $tmpZipPath -Destination $DestinationPath -Force
+    Move-Item -LiteralPath $temporary -Destination $DestinationPath -Force
 }
 
 function Assert-ZipLayout {
@@ -275,7 +275,8 @@ function Expand-AndQualifyExactArchive {
         [string]$Archive,
         [string]$ArchiveRootName,
         [string]$LockedQtRoot,
-        [hashtable]$Versions
+        [hashtable]$Versions,
+        [switch]$BatchSampleOpens
     )
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $qualificationRoot = Join-Path $workRoot "archive-qualification"
@@ -301,7 +302,7 @@ function Expand-AndQualifyExactArchive {
         --r-version $Versions.r --pyinstaller-version $Versions.pyinstaller
     if ($LASTEXITCODE -ne 0) { throw "Extracted Windows ZIP deployment inspection failed." }
     Write-Step "Running exact-archive packaged smoke through the normal user entry point"
-    Invoke-PackagedAppSmokeTest -Root $extractedApp
+    Invoke-PackagedAppSmokeTest -Root $extractedApp -BatchSampleOpens:$BatchSampleOpens
     $extractedSmokeEvidence = Join-Path $extractedApp "qualification\packaged-smoke.json"
     $extractedSmokeLog = Join-Path $extractedApp "qualification\packaged-smoke.log"
     if (-not (Test-Path -LiteralPath $extractedSmokeEvidence) -or -not (Test-Path -LiteralPath $extractedSmokeLog)) {
@@ -527,7 +528,6 @@ $zipPath = Join-Path $artifactDir "$artifactName.zip"
 $qualificationEvidencePath = Join-Path $artifactDir "$artifactName-evidence.json"
 $archiveInspectionPath = Join-Path $artifactDir "$artifactName-archive-inspection.json"
 $tmpZipPath = "$zipPath.tmp"
-$archiveRootDir = Join-Path $archiveStagingRoot $archiveRootName
 
 $lockedStackJson = & $PythonExe (Join-Path $repoRoot "scripts\dependency_lock.py")
 if ($LASTEXITCODE -ne 0) { throw "Could not read the locked Windows deployment stack." }
@@ -657,9 +657,9 @@ Write-Step "Inspecting coherent Windows x64 deployment"
 if ($LASTEXITCODE -ne 0) { throw "Windows deployment inspection failed." }
 if (-not $SkipSmoke) {
     Write-Step "Running packaged Windows smoke checks"
-    Invoke-PackagedAppSmokeTest -Root $appDir
+    Invoke-PackagedAppSmokeTest -Root $appDir -BatchSampleOpens
 }
-Compress-AppDirectory -SourceDirectory $appDir -ArchiveStagingRoot $archiveStagingRoot -ArchiveRootDirectory $archiveRootDir -DestinationPath $zipPath
+Compress-AppDirectory -SourceDirectory $appDir -ArchiveRootName $archiveRootName -DestinationPath $zipPath
 Assert-ZipLayout -Path $zipPath -ArchiveRootName $archiveRootName
 if (-not $SkipSmoke) {
     & $PythonExe (Join-Path $repoRoot "scripts\inspect_windows_deployment.py") archive `
@@ -676,7 +676,7 @@ if (-not $SkipSmoke) {
     }
     Assert-SourceProvenanceUnchanged -Expected $sourceProvenance -Boundary "creating the distributable ZIP" | Out-Null
     $exactQualification = Expand-AndQualifyExactArchive -Archive $zipPath -ArchiveRootName $archiveRootName `
-        -LockedQtRoot (Join-Path $pyQtRoot "Qt6") -Versions $versionEvidence
+        -LockedQtRoot (Join-Path $pyQtRoot "Qt6") -Versions $versionEvidence -BatchSampleOpens
     Assert-SourceProvenanceUnchanged -Expected $sourceProvenance -Boundary "writing qualification evidence" | Out-Null
     & $PythonExe (Join-Path $repoRoot "scripts\inspect_windows_deployment.py") evidence `
         --archive $zipPath --deployment-manifest $deploymentManifestPath `

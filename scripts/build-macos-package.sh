@@ -743,6 +743,7 @@ codesign --verify --strict --deep --verbose=2 "$app_bundle"
   --inventory-only --inventory-output "$post_sign_native_inventory_path"
 
 step "Probing the frozen macOS runtime"
+rm -f "$runtime_probe_path"
 RCMS_AUTOMATION_SMOKE_LOG="$smoke_log_path" \
   RCMS_PACKAGED_STDOUT_PATH="$runtime_stdout_path" \
   RCMS_PACKAGED_STDERR_PATH="$runtime_stderr_path" \
@@ -766,8 +767,10 @@ PY
     step "Running packaged Cocoa surface smoke at scale $scale"
     surface_start_marker="$qualification_root/packaged-surface-${scale/./}.started"
     touch "$surface_start_marker"
+    rm -f "$surface_records_path/surface-$scale.json"
     if QT_SCALE_FACTOR="$scale" \
       RCMS_PACKAGE_BASELINE_DPR="$baseline_dpr" \
+      RCMS_PACKAGE_LOCALE=de_DE \
       RCMS_AUTOMATION_SMOKE_LOG="$smoke_log_path" \
       RCMS_PACKAGED_PROCESS_TIMEOUT_SECONDS=60 \
       RCMS_PACKAGED_STDOUT_PATH="$qualification_root/packaged-surface-${scale/./}.stdout.log" \
@@ -806,6 +809,7 @@ PY
         fi
         if QT_SCALE_FACTOR="$scale" \
           RCMS_PACKAGE_BASELINE_DPR="$baseline_dpr" \
+          RCMS_PACKAGE_LOCALE=de_DE \
           RCMS_AUTOMATION_SMOKE_LOG="$smoke_log_path" \
           RCMS_PACKAGED_PROCESS_TIMEOUT_SECONDS=75 \
           RCMS_PACKAGED_STDOUT_PATH="$surface_lldb_log" \
@@ -832,6 +836,7 @@ PY
     RCMS_R_HOME="$r_home" \
     RCMS_R_LIBS="$r_lib" \
     "$python_exe" "$repo_root/scripts/assemble_packaged_smoke_evidence.py" \
+    --batch-sample-opens --use-recorded-surfaces \
     --workflow-observation "$workflow_observation_path" \
     --surface-records "$surface_records_path" \
     --sample-observations "$sample_observations_path" \

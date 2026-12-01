@@ -4,7 +4,7 @@
 
 from collections.abc import Mapping
 from contextvars import ContextVar
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import math
 import re
 from typing import cast, get_args
@@ -90,10 +90,20 @@ def _with_execution_details(parsed, request, execution, contributors):
                    sections=tuple(replace(section, tables=tuple(replace(table, workflow=str(workflow)) for table in section.tables)) for section in parsed.sections))
 
 
-def _add_regression_reports(regression: RegressionOutput | None, reports) -> None:
-    if regression is None:
+@dataclass(slots=True)
+class _TextSection:
+    value_key: str
+    producer_key: str
+    child_index: int
+    title: str
+    text: str
+    report: dict | None = None
+
+
+def _add_regression_reports(regression: RegressionOutput | None, summary: _TextSection | None) -> None:
+    if regression is None or summary is None or summary.report is None:
         return
-    source_tables = reports.get("Summary", {}).get("tables", ())
+    source_tables = summary.report["tables"]
     source = next((table for table in source_tables if table["role"] == "coefficients"), None)
     if source is None:
         return
@@ -104,7 +114,7 @@ def _add_regression_reports(regression: RegressionOutput | None, reports) -> Non
     context = {key: source[key] for key in ('metric', 'metric_label', 'workflow') if key in source}
     for table in tables:
         table.update(context)
-    reports["Summary"] = {"paragraphs": [], "tables": tables}
+    summary.report = {"paragraphs": [], "tables": tables}
 
 
 def _regression_residual_table(regression: RegressionOutput) -> dict[str, object]:
@@ -120,26 +130,47 @@ def _regression_residual_table(regression: RegressionOutput) -> dict[str, object
     }
 
 
-def _display_result_sections(result, regression: RegressionOutput | None):
+def _display_result_sections(result, regression: RegressionOutput | None, producer_sections):
     study_names = _study_names_from_result(result)
-    text_d = {}
-    text_sources = {}
-    reports = {}
+    aliases = _semantic_value_aliases(producer_sections, "text")
+    sections: dict[str, _TextSection] = {}
+    summary = weights = None
 
-    for text_n, text in result.items():
-        if text_n in _RESULT_METADATA_KEYS or _r_is_null(text):
+    for name, value in result.items():
+        if name in _RESULT_METADATA_KEYS or "gui.ignore" in name or _r_is_null(value):
             continue
-        _add_result_text(text_d, text_n, text, result, study_names)
-        if text_n in {"weights", "Weights"}:
-            reports["Weights"] = _weight_report(result, text)
-        else:
-            reports.update(_structured_result_reports(_display_section_name(text_n), text, study_names))
-        for index, key in enumerate(key for key in text_d if key not in text_sources):
-            text_sources[key] = (text_n, index)
+        title = _display_section_name(name)
+        source = aliases.get(name, name)
+        for index, (label, text, report) in enumerate(_present_result_field(name, title, value, result, study_names)):
+            key = aliases.get(name, label) if label == title else label
+            key = _unique_text_key(key, sections)
+            section = _TextSection(key, source, index, label, text, report)
+            sections[key] = section
+            if label == "Summary" and name == "Summary":
+                summary = section
+            elif label == "Weights" and name in ("weights", "Weights"):
+                weights = section
 
-    _add_regression_reports(regression, reports)
-    _place_study_table_with_weights(reports)
-    return text_d, text_sources, reports
+    _add_regression_reports(regression, summary)
+    _place_study_table_with_weights(summary, weights)
+    return {entry.value_key: entry.text for entry in sections.values()}, _text_section_metadata(sections.values(), producer_sections)
+
+
+def _present_result_field(name, title, value, result, study_names):
+    if name in ("weights", "Weights"):
+        return [("Weights", make_weights_str(result), _weight_report(result, value))]
+    if name == "References":
+        return [(title, result_formatting.format_references(value), None)]
+    return _present_result_value(title, value, study_names, field_name=name)
+
+
+def _unique_text_key(key: str, sections: Mapping[str, _TextSection]) -> str:
+    candidate = key
+    suffix = 2
+    while candidate in sections:
+        candidate = f"{key} ({suffix})"
+        suffix += 1
+    return candidate
 
 
 def _weight_report(result, value):
@@ -153,22 +184,19 @@ def _weight_report(result, value):
     }]}
 
 
-def _place_study_table_with_weights(reports):
-    if "Weights" not in reports or "Summary" not in reports:
+def _place_study_table_with_weights(summary: _TextSection | None, weights: _TextSection | None):
+    if summary is None or summary.report is None or weights is None or weights.report is None:
         return
-    summary_tables = reports["Summary"]["tables"]
+    summary_tables = summary.report["tables"]
     study_table = next((table for table in summary_tables if table["role"] == "study_results"), None)
     if study_table is not None:
         summary_tables.remove(study_table)
-        reports["Weights"]["tables"] = [study_table]
+        weights.report["tables"] = [study_table]
 
 
 def _parse_display_results(result, regression: RegressionOutput | None):
     metadata = _result_metadata(result)
-    text_d, text_sources, reports = _display_result_sections(result, regression)
-    text_d, text_sources = _apply_text_value_keys(
-        text_d, text_sources, metadata["sections"]
-    )
+    text_d, sections = _display_result_sections(result, regression, metadata["sections"])
     (
         metadata["images"],
         metadata["display_images"],
@@ -185,9 +213,6 @@ def _parse_display_results(result, regression: RegressionOutput | None):
         metadata["image_order"],
         metadata["sections"],
     )
-    aliases = _semantic_value_aliases(metadata["sections"], "text")
-    reports = {aliases.get(key, key): content for key, content in reports.items()}
-    sections = _text_section_metadata(text_sources, metadata["sections"], reports)
     image_offset = len(sections)
     sections.extend(
         _image_section_metadata(
@@ -213,18 +238,6 @@ def _parse_display_results(result, regression: RegressionOutput | None):
     return parse_analysis_result(to_return)
 
 
-def _apply_text_value_keys(texts, sources, producer_sections):
-    """Map producer display fields to their stable semantic source keys."""
-    aliases = _semantic_value_aliases(producer_sections, "text")
-    for value_key, source_key in aliases.items():
-        display_key = _display_section_name(value_key)
-        if display_key not in texts or source_key in texts:
-            continue
-        texts[source_key] = texts.pop(display_key)
-        _replace_source_key(sources, value_key, source_key)
-    return texts, sources
-
-
 def _semantic_value_aliases(producer_sections, kind):
     aliases = {}
     for section in producer_sections:
@@ -235,17 +248,6 @@ def _semantic_value_aliases(producer_sections, kind):
         if isinstance(value_key, str) and isinstance(source_key, str):
             aliases[value_key] = source_key
     return aliases
-
-
-def _replace_source_key(sources, value_key, source_key):
-    remapped = {}
-    for key, (source_name, child_index) in sources.items():
-        if source_name == value_key:
-            remapped[source_key] = (source_key, child_index)
-        else:
-            remapped[key] = (source_name, child_index)
-    sources.clear()
-    sources.update(remapped)
 
 
 def _result_metadata(result):
@@ -313,77 +315,29 @@ _RESULT_METADATA_KEYS = frozenset(
 )
 
 
-def _add_result_text(texts, name, value, result, study_names):
-    title = _display_section_name(name)
-    if name == "References":
-        texts[title] = result_formatting.format_references(value)
-        return
-    if name in ("weights", "Weights"):
-        texts["Weights"] = make_weights_str(result)
-        return
-    if "gui.ignore" in name:
-        return
-    if (summary := _summary_text(value)) is not None:
-        texts[title] = _format_result_text(summary)
-        return
-    if _is_table_summary(value):
-        texts.update(_format_table_summary(title, value, study_names=study_names))
-        return
-    if _has_r_names(value):
-        texts.update(
-            _format_named_result_summary(title, value, study_names=study_names)
-        )
-        return
-    if _is_r_iterable(value):
-        texts[title] = _format_r_vector(value, field_name=name)
-        return
-    texts[title] = _format_r_table_cell(value, field_name=name)
-
-
-def _text_section_metadata(sources, producer_sections, reports=None):
+def _text_section_metadata(entries, producer_sections):
     by_source = {
         section["source_key"]: section
         for section in producer_sections
         if section.get("kind") == "text"
     }
     sections = []
-    for order, (title, source) in enumerate(sources.items()):
-        source_key, child_index = source
-        supplied = by_source.get(source_key)
-        semantic_id = _section_semantic_id("text", source_key, supplied, child_index)
-        section_title, section_source = _section_display_fields(
-            title, supplied, child_index
-        )
-        sections.append(
-            {
-                "id": semantic_id,
-                "kind": "text",
-                "order": order,
-                "title": section_title,
-                "source_key": section_source,
-                "report": (reports or {}).get(title),
-            }
-        )
+    used_ids = set()
+    for order, entry in enumerate(entries):
+        supplied = by_source.get(entry.producer_key)
+        semantic_id = _section_semantic_id("text", entry.producer_key, supplied, entry.child_index)
+        if supplied is None and semantic_id in used_ids:
+            semantic_id = _unique_result_section_id("text", entry.value_key, used_ids)
+        used_ids.add(semantic_id)
+        sections.append({
+            "id": semantic_id,
+            "kind": "text",
+            "order": order,
+            "title": _section_display_title(entry.title, supplied, entry.child_index),
+            "source_key": entry.value_key,
+            "report": entry.report,
+        })
     return sections
-
-
-def _structured_result_reports(title, value, study_names):
-    """Carry producer arrays as cells; never reverse-parse printed statistics."""
-    if _summary_text(value) is not None:
-        return {title: _structured_summary_display(value, study_names)}
-    if len(_r_dims(value)) == 2 and not _is_large_display_shape(_r_dims(value)):
-        return {title: {"paragraphs": [], "tables": [_structured_matrix(title, value, study_names)]}}
-    if _has_r_names(value) and (_is_named_table_summary(value) or _is_named_text_summary(value)):
-        reports = {}
-        for name, child in zip(list(value.names), list(value)):
-            if name and not _r_is_null(child):
-                reports.update(_structured_result_reports(
-                    _summary_section_name(title, _display_section_name(name)), child, study_names))
-        return reports
-    if _has_r_names(value):
-        content = _structured_named_content(title, value, study_names)
-        return {title: content} if content["tables"] else {}
-    return {}
 
 
 def _raw_number(value):
@@ -477,10 +431,10 @@ def _section_semantic_id(kind, source_key, supplied, child_index):
     return semantic_id
 
 
-def _section_display_fields(title, supplied, child_index):
+def _section_display_title(title, supplied, child_index):
     if supplied is not None and child_index == 0:
-        return supplied["title"].replace('I-squared', 'I²'), title
-    return title.replace('I-squared', 'I²'), title
+        title = supplied["title"]
+    return title.replace('I-squared', 'I²')
 
 
 def _image_section_metadata(
@@ -566,28 +520,67 @@ def _r_section_metadata(r_object):
     return sections
 
 
-def _is_table_summary(r_object):
-    return len(_r_dims(r_object)) in (2, 3)
-
-
 def _summary_text(r_object):
     value = _r_attribute(r_object, "rcms.formatted")
     return None if _r_is_null(value) else value[0]
 
 
-def _format_table_summary(section_name, r_object, title=None, study_names=None):
-    dims = _r_dims(r_object)
+def _present_result_value(title, value, study_names, *, field_name, parent=None):
+    dims = _r_dims(value)
+    if parent is None and (summary := _summary_text(value)) is not None:
+        return [(title, _format_result_text(summary), _structured_summary_display(value, study_names))]
+    if len(dims) in (2, 3):
+        return _present_result_array(title, value, dims, study_names, field_name, parent)
+    if parent is not None and _is_r_string_vector(value):
+        return [(title, _format_result_text(", ".join(str(item) for item in value)), None)]
+    if _has_r_names(value):
+        return _present_named_result(title, value, study_names, expand=parent is None)
+    if _is_r_iterable(value):
+        text = _format_r_vector(value, field_name=field_name if parent is None else None)
+    else:
+        text = _format_r_table_cell(value, field_name=field_name)
+    return [(title, text, None)] if text or parent is None else []
+
+
+def _present_result_array(title, value, dims, study_names, field_name, parent):
+    if (len(dims) == 2 or parent is None) and _is_large_display_shape(dims):
+        return [(title, _format_shape_summary(dims), None)]
     if len(dims) == 2:
-        if _is_large_display_shape(dims):
-            return {section_name: _format_shape_summary(dims)}
-        return {section_name: _format_r_matrix(r_object, study_names=study_names)}
-    if len(dims) == 3:
-        if _is_large_display_shape(dims):
-            return {section_name: _format_shape_summary(dims)}
-        return _format_r_array_sections(
-            "Summary", section_name, r_object, study_names=study_names
-        )
-    return {section_name: _format_r_table_cell(r_object, field_name=section_name)}
+        report = {"paragraphs": [], "tables": [_structured_matrix(title, value, study_names)]}
+        return [(title, _format_r_matrix(value, study_names=study_names), report)]
+    sections = _format_r_array_sections(
+        parent or "Summary", _display_section_name(field_name) if parent else title,
+        value, study_names=study_names,
+    )
+    return [(label, text, None) for label, text in sections.items()]
+
+
+def _present_named_result(title, value, study_names, *, expand: bool):
+    wrapped = _unwrapped_ma_results(value) if expand else None
+    if wrapped is not None:
+        text = _format_named_value(wrapped, study_names=study_names)
+        report = _structured_named_content(title, value, study_names)
+        return [(title, text, report if report["tables"] else None)]
+    if expand and _is_named_table_summary(value):
+        return _present_named_table_sections(title, value, study_names)
+    if expand and _is_named_text_summary(value):
+        children = [
+            (_summary_section_name(title, _display_section_name(name)), _format_result_text(child[0]), None)
+            for name, child in zip(value.names, value) if name
+        ]
+        return children or [(title, _format_result_text(str(value)), None)]
+    report = _structured_named_content(title, value, study_names)
+    text = _format_named_value(value, study_names=study_names)
+    return [(title, text, report if report["tables"] else None)] if text else []
+
+
+def _present_named_table_sections(title, value, study_names):
+    children = []
+    for name, child in zip(value.names, value):
+        if name and not _r_is_null(child):
+            label = _summary_section_name(title, _display_section_name(name))
+            children.extend(_present_result_value(label, child, study_names, field_name=name, parent=title))
+    return children or [(title, _format_result_text(str(value)), None)]
 
 
 def _is_named_table_summary(r_object):
@@ -605,20 +598,6 @@ def _result_section_id(kind, source_key):
     """Return a stable semantic ID supplied by the result producer's key."""
     normalized = re.sub(r"[^a-z0-9]+", "-", str(source_key).lower()).strip("-")
     return f"{kind}:{normalized or 'unnamed'}"
-
-
-def _format_named_result_summary(parent_name, r_object, study_names=None):
-    wrapped = _unwrapped_ma_results(r_object)
-    if wrapped is not None:
-        return {parent_name: _format_named_value(wrapped, study_names=study_names)}
-    if _is_named_table_summary(r_object):
-        return _format_named_table_summary(
-            parent_name, r_object, study_names=study_names
-        )
-    if _is_named_text_summary(r_object):
-        return _format_named_text_summary(parent_name, r_object)
-    rendered = _format_named_value(r_object, study_names=study_names)
-    return {parent_name: rendered} if rendered else {}
 
 
 def _unwrapped_ma_results(r_object):
@@ -641,58 +620,6 @@ def _is_named_text_summary(r_object):
             return False
         has_named_text = True
     return has_named_text
-
-
-def _format_named_text_summary(parent_name, r_object):
-    sections = {}
-    for name, item in zip(list(r_object.names), list(r_object)):
-        if name == "" or not _is_r_string_vector(item):
-            continue
-        sections[_summary_section_name(parent_name, _display_section_name(name))] = (
-            _format_result_text(item[0])
-        )
-
-    if not sections:
-        sections[parent_name] = _format_result_text(str(r_object))
-    return sections
-
-
-def _format_named_table_summary(parent_name, r_object, study_names=None):
-    sections = {}
-    for name, item in zip(list(r_object.names), list(r_object)):
-        if name == "":
-            continue
-        sections.update(
-            _format_named_table_item(parent_name, str(name), item, study_names)
-        )
-
-    if not sections:
-        sections[parent_name] = _format_result_text(str(r_object))
-    return sections
-
-
-def _format_named_table_item(parent_name, name, item, study_names):
-    display_name = _display_section_name(name)
-    section_name = _summary_section_name(parent_name, display_name)
-    dims = _r_dims(item)
-    if len(dims) == 2:
-        return _format_table_summary(
-            section_name, item, display_name, study_names=study_names
-        )
-    if len(dims) == 3:
-        return _format_r_array_sections(
-            parent_name, display_name, item, study_names=study_names
-        )
-    if _is_r_string_vector(item):
-        text = ", ".join(str(value) for value in item)
-        return {section_name: _format_result_text(text)}
-    if _has_r_names(item):
-        rendered = _format_named_value(item, study_names=study_names)
-    elif _is_r_iterable(item):
-        rendered = _format_r_vector(item)
-    else:
-        rendered = _format_r_table_cell(item, field_name=name)
-    return {section_name: rendered} if rendered else {}
 
 
 def _format_named_value(r_object, study_names=None):

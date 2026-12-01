@@ -83,6 +83,8 @@ def impact(path: str) -> PathImpact:
         return PathImpact()
     if matches(path, ("src/*", "*.ui")):
         return source_impact(path)
+    if matches(path, ("scripts/native_*_smoke.py", "scripts/native_capture.py")):
+        return PathImpact(QT)
     if matches(path, ("scripts/*", "packaging/*", "delivery/*", "tests/packaging/*")):
         return PathImpact(PACKAGES)
     if matches(path, ("r/*", "tests/r_stack/*", "tests/analysis_regression/*")):

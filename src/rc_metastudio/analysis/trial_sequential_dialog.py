@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
 from rc_metastudio import adaptive_window, app_error_handler, qt_layout, r_worker
 from rc_metastudio.analysis.identity import dataset_identity
 from rc_metastudio.results.contract import AnalysisResult
+from rc_metastudio.analysis.study_selection import AnalysisSheet
 from rc_metastudio.workspace.table_model import DatasetTableModel
 from rc_metastudio.results.report import ManuscriptReport, trial_sequential_report
 from rc_metastudio.qt_object_guard import required
@@ -55,7 +56,7 @@ def _muted_label(text: str = "") -> QLabel:
 
 class TrialSequentialAnalysisDialog(QDialog):
     def __init__(
-        self, model: DatasetTableModel, parent: QWidget, *,
+        self, model: AnalysisSheet | DatasetTableModel, parent: QWidget, *,
         request: TsaRequest, on_result: Callable[[AnalysisResult, ManuscriptReport], None],
         on_settings_saved: Callable[[TsaOptions], None],
         service: TsaService | None = None,

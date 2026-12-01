@@ -11,6 +11,7 @@ from typing import Protocol
 from rc_metastudio import r_operations
 from rc_metastudio.project import model as analysis_dataset
 from rc_metastudio.analysis.request import AnalysisParameter, AnalysisRequest, AnalysisValue
+from rc_metastudio.analysis.study_selection import FitModel
 from rc_metastudio.results.contract import AnalysisResult, parse_analysis_result
 
 
@@ -23,12 +24,6 @@ class CovariateSelectionModel(Protocol):
     def get_studies(
         self, only_if_included: bool = True
     ) -> list[analysis_dataset.StudyRow]: ...
-
-
-class MetaRegressionModel(Protocol):
-    """Model operation required by meta-regression conversion."""
-
-    dataset: analysis_dataset.Dataset
 
 
 @dataclass(frozen=True)
@@ -100,7 +95,7 @@ def _conversion_kwargs(
 
 
 def execute_meta_regression_request(
-    model: MetaRegressionModel,
+    model: FitModel,
     studies: Sequence[analysis_dataset.StudyRow],
     selected_covariates: Sequence[dict],
     request: AnalysisRequest,

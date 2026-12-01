@@ -106,6 +106,7 @@ def main() -> int:
     _phase("backend-installed")
     setattr(app_error_handler, "install_global_exception_handler", lambda: None)
     from rc_metastudio.analysis import setup_dialog as analysis_setup_dialog
+    from rc_metastudio.analysis.study_selection import FitModel, capture_fit_selection
     from rc_metastudio.workspace.table_model import DatasetTableModel
     from rc_metastudio.project.adapter import load_runtime_project
 
@@ -147,8 +148,11 @@ def main() -> int:
     calls = []
     returned_results = []
 
-    def run_backend(model: object, request: AnalysisRequest, **kwargs: object) -> dict[str, object]:
-        assert model is configuration.model
+    def run_backend(model: FitModel, request: AnalysisRequest, **kwargs: object) -> dict[str, object]:
+        assert model.current_sheet is not configuration.model.current_sheet
+        assert capture_fit_selection(model, (request.metric,)) == capture_fit_selection(
+            configuration.model, (request.metric,),
+        )
         assert not kwargs
         calls.append(request.to_mapping())
         result = {
@@ -184,9 +188,8 @@ def main() -> int:
 
     def make_configuration() -> analysis_setup_dialog.AnalysisSetupDialog:
         project = load_runtime_project(repo_root / "sample_projects/Binary - Aminoglycoside dosing, Barza 1996.rcms")
-        model = DatasetTableModel(dataset=project.dataset, add_blank_study=False)
-        if project.current_sheet_id is not None:
-            model.set_current_sheet(project.current_sheet_id)
+        model = DatasetTableModel(project, add_blank_study=False)
+        model.reset_model()
         dialog = analysis_setup_dialog.AnalysisSetupDialog(
             model, parent=owner, confidence_level=95.0, on_result=owner.analysis,
         )

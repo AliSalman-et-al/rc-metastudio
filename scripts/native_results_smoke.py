@@ -14,6 +14,10 @@ import sys
 from typing import TYPE_CHECKING, Callable, cast
 
 from rc_metastudio.qt_geometry import logical_extent_to_physical_pixels
+if __name__ == "__main__" and not __package__:
+    from native_capture import decode_png, has_pixel_variation
+else:
+    from scripts.native_capture import decode_png, has_pixel_variation
 
 if TYPE_CHECKING:
     from PyQt6 import QtCore, QtGui, QtWidgets
@@ -136,55 +140,7 @@ def _pixel_size(value: object) -> list[int]:
     ]
 
 
-def _image_has_variation(image: QtGui.QImage) -> bool:
-    converted = image.convertToFormat(image.Format.Format_ARGB32)
-    if converted.isNull() or converted.width() < 1 or converted.height() < 1:
-        return False
-    first = converted.pixel(0, 0)
-    for y in range(0, converted.height(), max(1, converted.height() // 48)):
-        for x in range(0, converted.width(), max(1, converted.width() // 48)):
-            if converted.pixel(x, y) != first:
-                return True
-    return False
-
-
-def _validate_png_capture(
-    root: Path, capture: object, expected_dpr: float
-) -> tuple[float, float]:
-    from PyQt6 import QtGui
-
-    if not isinstance(capture, dict):
-        raise ValueError("native Results evidence capture is malformed")
-    capture = cast(dict[str, object], capture)
-    path = _canonical_member(root, capture.get("path"), ".png")
-    payload = path.read_bytes()
-    if not payload.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise ValueError("native Results evidence is not a readable PNG")
-    reader = QtGui.QImageReader(str(path), b"png")
-    if not reader.canRead() or reader.format().data().lower() != b"png":
-        raise ValueError("native Results evidence is not a readable PNG")
-    image = reader.read()
-    if image.isNull():
-        raise ValueError("native Results evidence is not a readable PNG")
-    size_bytes = _strict_int(capture.get("size_bytes"), "capture byte size", minimum=1)
-    if size_bytes != len(payload):
-        raise ValueError("native Results evidence byte size does not match")
-    if capture.get("sha256") != hashlib.sha256(payload).hexdigest():
-        raise ValueError("native Results evidence hash does not match")
-    actual_size = [image.width(), image.height()]
-    recorded_size = _pixel_size(capture.get("pixel_size"))
-    if recorded_size != actual_size:
-        raise ValueError("native Results evidence pixel size does not match")
-    dpr = _strict_number(
-        capture.get("device_pixel_ratio"), "capture device pixel ratio", minimum=0.01
-    )
-    _require_close(dpr, expected_dpr, "capture device pixel ratio")
-    image_dpr = _strict_number(
-        capture.get("image_device_pixel_ratio"),
-        "internal image device pixel ratio",
-        minimum=0.01,
-    )
-    _require_close(image_dpr, expected_dpr, "internal image device pixel ratio")
+def _validate_capture_geometry(capture: dict[str, object], dpr: float, recorded_size: list[int]) -> None:
     logical = _rect(capture.get("logical_frame"), "logical frame")
     screen = _rect(capture.get("screen_geometry"), "screen geometry")
     physical = _rect(capture.get("physical_crop"), "physical frame")
@@ -217,6 +173,37 @@ def _validate_png_capture(
         expected_physical["height"],
     ]:
         raise ValueError("native Results evidence physical frame does not match")
+
+
+def _validate_png_capture(
+    root: Path, capture: object, expected_dpr: float
+) -> tuple[float, float]:
+    if not isinstance(capture, dict):
+        raise ValueError("native Results evidence capture is malformed")
+    capture = cast(dict[str, object], capture)
+    path = _canonical_member(root, capture.get("path"), ".png")
+    payload = path.read_bytes()
+    image = decode_png(payload, "native Results evidence is not a readable PNG")
+    size_bytes = _strict_int(capture.get("size_bytes"), "capture byte size", minimum=1)
+    if size_bytes != len(payload):
+        raise ValueError("native Results evidence byte size does not match")
+    if capture.get("sha256") != hashlib.sha256(payload).hexdigest():
+        raise ValueError("native Results evidence hash does not match")
+    actual_size = [image.width(), image.height()]
+    recorded_size = _pixel_size(capture.get("pixel_size"))
+    if recorded_size != actual_size:
+        raise ValueError("native Results evidence pixel size does not match")
+    dpr = _strict_number(
+        capture.get("device_pixel_ratio"), "capture device pixel ratio", minimum=0.01
+    )
+    _require_close(dpr, expected_dpr, "capture device pixel ratio")
+    image_dpr = _strict_number(
+        capture.get("image_device_pixel_ratio"),
+        "internal image device pixel ratio",
+        minimum=0.01,
+    )
+    _require_close(image_dpr, expected_dpr, "internal image device pixel ratio")
+    _validate_capture_geometry(capture, dpr, recorded_size)
     _strict_int(
         capture.get("attempts"),
         "capture attempts",
@@ -228,7 +215,7 @@ def _validate_png_capture(
         != "QScreen.grabWindow(desktop); physical frame crop"
     ):
         raise ValueError("native Results evidence capture method is invalid")
-    if capture.get("varied_pixels") is not True or not _image_has_variation(image):
+    if capture.get("varied_pixels") is not True or not has_pixel_variation(image, 48):
         raise ValueError("native Results evidence capture is blank or single-colour")
     return dpr, image_dpr
 
@@ -381,7 +368,7 @@ def _capture_window_frame(
     # Force a synchronous client paint before asking the compositor for the
     # desktop, which avoids grabbing a newly shown widget's pending paint.
     paint_probe = window.grab()
-    if paint_probe.isNull() or not _image_has_variation(paint_probe.toImage()):
+    if paint_probe.isNull() or not has_pixel_variation(paint_probe.toImage(), 48):
         return None, "window client was not painted"
     desktop = screen.grabWindow(sip.voidptr(0))
     if desktop.isNull():
@@ -397,7 +384,7 @@ def _capture_window_frame(
     actual_size = [captured.width(), captured.height()]
     if captured.isNull() or actual_size != [physical.width(), physical.height()]:
         return None, "desktop crop did not match the physical frame"
-    if not _image_has_variation(captured.toImage()):
+    if not has_pixel_variation(captured.toImage(), 48):
         return None, "desktop crop was blank or single-colour"
     image_dpr = float(captured.devicePixelRatioF())
     captured.setDevicePixelRatio(dpr)

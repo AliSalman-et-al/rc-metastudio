@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import importlib.metadata
 import importlib.util
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -24,8 +25,7 @@ import sys
 from typing import Mapping, Protocol, cast
 import urllib.request
 
-import py7zr
-from PyQt6 import QtCore, QtGui, QtWidgets
+from PyQt6 import QtCore, QtGui, QtWidgets, uic
 from scripts.macos_rcc import QT_RCC_VERSION, validate_macos_rcc
 from rc_metastudio.ui_form_manifest import CANONICAL_FORMS
 
@@ -99,30 +99,6 @@ def _belongs_to_selected_python_environment(
         candidate.parent.resolve() == selected_scripts
         and candidate.resolve().parent == selected_scripts
     )
-
-
-def _resolve_pyuic6() -> str:
-    scripts_directory = Path(sys.executable).absolute().parent
-    entrypoint_name = "pyuic6.exe" if os.name == "nt" else "pyuic6"
-    adjacent = scripts_directory / entrypoint_name
-    if adjacent.is_file():
-        if _belongs_to_selected_python_environment(adjacent, scripts_directory):
-            return str(adjacent)
-        raise RuntimeError(
-            "pyuic6 adjacent to the selected interpreter resolves outside the "
-            f"locked Python environment: {adjacent}"
-        )
-
-    executable = shutil.which("pyuic6")
-    if executable is None:
-        raise RuntimeError("pyuic6 is not available from the locked PyQt6 environment")
-    candidate = Path(executable).absolute()
-    if not _belongs_to_selected_python_environment(candidate, scripts_directory):
-        raise RuntimeError(
-            "pyuic6 resolved outside the selected locked Python environment: "
-            f"{candidate} (expected {scripts_directory})"
-        )
-    return str(candidate)
 
 
 def _sha256(path: Path) -> str:
@@ -256,6 +232,13 @@ def download_pinned_archive(
 
 
 def _download_official_rcc(tool_root: Path) -> Path:
+    install_root = tool_root / QT_RCC_VERSION / "msvc2022_64"
+    rcc = install_root / "bin" / "rcc.exe"
+    if rcc.is_file() and rcc.with_name("Qt6Core.dll").is_file():
+        return rcc
+
+    import py7zr
+
     cache = tool_root / "cache" / QT_RCC_PACKAGE
     cache.parent.mkdir(parents=True, exist_ok=True)
     if cache.is_file() and (
@@ -271,18 +254,15 @@ def _download_official_rcc(tool_root: Path) -> Path:
             expected_digest=QT_RCC_PACKAGE_SHA256,
         )
 
-    install_root = tool_root / QT_RCC_VERSION / "msvc2022_64"
-    rcc = install_root / "bin" / "rcc.exe"
-    if not rcc.is_file():
-        staging = tool_root / f".{QT_RCC_VERSION}-extracting"
-        if staging.exists():
-            shutil.rmtree(staging)
-        with py7zr.SevenZipFile(cache) as archive:
-            archive.extract(path=staging, targets=["bin/rcc.exe", "bin/Qt6Core.dll"])
-        install_root.parent.mkdir(parents=True, exist_ok=True)
-        if install_root.exists():
-            shutil.rmtree(install_root)
-        staging.replace(install_root)
+    staging = tool_root / f".{QT_RCC_VERSION}-extracting"
+    if staging.exists():
+        shutil.rmtree(staging)
+    with py7zr.SevenZipFile(cache) as archive:
+        archive.extract(path=staging, targets=["bin/rcc.exe", "bin/Qt6Core.dll"])
+    install_root.parent.mkdir(parents=True, exist_ok=True)
+    if install_root.exists():
+        shutil.rmtree(install_root)
+    staging.replace(install_root)
     return rcc
 
 
@@ -339,19 +319,12 @@ def _write_package_marker(path: Path) -> None:
 def _render_form(build_root: Path, source: Path, destination: Path) -> Path:
     module = build_root / "generated" / destination
     module.parent.mkdir(parents=True, exist_ok=True)
-    temporary = module.with_suffix(".py.tmp")
-    _run(
-        [
-            _resolve_pyuic6(),
-            source.as_posix(),
-            "--output",
-            str(temporary),
-        ]
-    )
-    generated = temporary.read_text(encoding="utf-8")
+    output = StringIO()
+    source_path = (ROOT / source).as_posix()
+    uic.compileUi(source_path, output)
     generated = "".join(
         line
-        for line in generated.splitlines(keepends=True)
+        for line in output.getvalue().replace(source_path, source.as_posix(), 1).splitlines(keepends=True)
         if "QtCore.QMetaObject.connectSlotsByName(" not in line
         and not line.strip().endswith("import icons_rc")
     )
@@ -360,9 +333,6 @@ def _render_form(build_root: Path, source: Path, destination: Path) -> Path:
         "from rc_metastudio.adaptive_controls import",
     )
     module.write_text(generated, encoding="utf-8", newline="\n")
-    temporary.unlink()
-    _write_package_marker(build_root / "generated/rc_metastudio/__init__.py")
-    _write_package_marker(build_root / "generated/rc_metastudio/forms/__init__.py")
     return module
 
 
@@ -399,6 +369,8 @@ def generate(build_root: Path) -> tuple[Path, Path]:
         for module in package_root.rglob("ui_*.py"):
             if module not in expected_modules:
                 module.unlink()
+    _write_package_marker(package_root / "__init__.py")
+    _write_package_marker(package_root / "forms/__init__.py")
     modules = {
         source: _render_form(build_root, source, destination)
         for source, destination in CANONICAL_FORMS.items()

@@ -58,13 +58,15 @@ def test_redo_restores_committed_sheet_after_unrelated_navigation(committed_shee
     session = WorkspaceSession(load_project(ROOT / "tests/fixtures/desktop-projects/amino.rcms"))
     runtime = required(session.runtime, "workspace runtime")
     selected = runtime.dataset.sheets[committed_sheet].id
+    unselected = runtime.dataset.sheets[1 - committed_sheet].id
     runtime.dataset.title = "changed"
-    session.select_sheet(selected)
+    runtime.current_sheet_id = selected
     session.checkpoint()
-    session.select_sheet(runtime.dataset.sheets[1 - committed_sheet].id)
+    runtime.current_sheet_id = unselected
     assert session.undo()
-    assert required(session.runtime, "workspace runtime").current_sheet_id == selected
-    session.select_sheet(runtime.dataset.sheets[1 - committed_sheet].id)
+    runtime = required(session.runtime, "workspace runtime")
+    assert runtime.current_sheet_id == selected
+    runtime.current_sheet_id = unselected
     assert session.redo()
     assert required(session.runtime, "workspace runtime").current_sheet_id == selected
 

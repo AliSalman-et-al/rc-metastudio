@@ -61,9 +61,9 @@ def run(app, window, work, root, record, analyze):
         window.model.current_sheet.name = long_name
         window._refresh_sheet_tabs()
         wait(150)
-        width = window.sheet_tabs.tabRect(0).width()
-        wanted = min(window.sheet_tabs.fontMetrics().horizontalAdvance(long_name) + 24,
-                     window.sheet_tabs.fontMetrics().height() * 28)
+        width = window.sheet_strip.tabs.tabRect(0).width()
+        wanted = min(window.sheet_strip.tabs.fontMetrics().horizontalAdvance(long_name) + 24,
+                     window.sheet_strip.tabs.fontMetrics().height() * 28)
         if width < wanted:
             failures.append('Outcome names are truncated despite spare strip width')
         record('direction-outcome-strip', window, long_tab_width=width, wanted=wanted)

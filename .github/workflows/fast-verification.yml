@@ -30,8 +30,6 @@ jobs:
     steps:
       - name: Check out classifier policy and comparison history
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
-        with:
-          fetch-depth: 0
 
       - name: Classify changed paths
         id: classify
@@ -55,6 +53,9 @@ jobs:
             pull_request) base="$PR_BASE" ;;
             push) base="$PUSH_BASE" ;;
           esac
+          if [[ "$base" =~ ^[0-9a-f]{40}$ && ! "$base" =~ ^0+$ ]] && ! git cat-file -e "$base^{commit}"; then
+            git fetch --no-tags --depth=1 origin "$base" || true
+          fi
           if [[ -z "$base" ]] || ! git cat-file -e "$base^{commit}"; then
             python3 -m scripts.package_input_policy "${options[@]}" --full "comparison base unavailable" >> "$GITHUB_OUTPUT"
           else
@@ -154,7 +155,7 @@ jobs:
 
   qt6-verification:
     name: Native Qt6 Vertical Slice
-    needs: [change-classifier, code-health, quick]
+    needs: change-classifier
     if: ${{ contains(fromJSON(needs.change-classifier.outputs.lanes), 'qt6-verification') }}
     runs-on: windows-latest
     timeout-minutes: 45
@@ -184,7 +185,7 @@ jobs:
 
   remaining-surface-verification:
     name: Native Qt6 Remaining Surfaces
-    needs: [change-classifier, code-health, quick]
+    needs: change-classifier
     if: ${{ contains(fromJSON(needs.change-classifier.outputs.lanes), 'remaining-surface-verification') }}
     runs-on: windows-latest
     timeout-minutes: 20
@@ -214,7 +215,7 @@ jobs:
 
   source-fast-targets:
     name: Source and Platform Verification (${{ matrix.target }})
-    needs: [change-classifier, code-health, quick]
+    needs: change-classifier
     if: ${{ contains(fromJSON(needs.change-classifier.outputs.lanes), 'source-fast-targets') }}
     timeout-minutes: 90
     strategy:
@@ -240,10 +241,10 @@ jobs:
           path: artifacts/r-default-library-cache
           key: r-default-evidence-v2-${{ matrix.target }}-r-${{ steps.setup.outputs.r-version }}-public-ppm-${{ steps.setup.outputs.r-snapshot }}-${{ hashFiles('scripts/install-r-deps.R', 'scripts/r_binary_policy.R', 'scripts/r_dependency_policy.py', 'scripts/r_verification_support.py', 'scripts/verify_rcmetar_r_default.py', 'config/r-dependencies.json', 'r/RCMetaR/DESCRIPTION') }}
 
-      - name: Run Platform-Neutral Python Verification
+      - name: Run Windows golden and R-dependent Python tests
         if: ${{ matrix.platform == 'windows' }}
         shell: powershell
-        run: uv run --locked python scripts\verify.py fast --skip-r-evidence
+        run: uv run --locked python scripts\verify.py fast --skip-r-evidence --after-quick-coverage
 
       - name: Run Native Platform Smoke and R Evidence
         if: ${{ matrix.platform == 'macos' }}
@@ -265,7 +266,7 @@ jobs:
 
   windows-r-library:
     name: Prepare Windows pinned R library
-    needs: [change-classifier, code-health]
+    needs: [change-classifier]
     if: ${{ contains(fromJSON(needs.change-classifier.outputs.lanes), 'full-r-stack') || contains(fromJSON(needs.change-classifier.outputs.lanes), 'windows-package-qualification') }}
     runs-on: windows-2025
     timeout-minutes: 15
@@ -328,7 +329,7 @@ jobs:
 
   full-r-stack:
     name: Required Windows Full R Stack Evidence (${{ matrix.part }})
-    needs: [change-classifier, code-health, quick, windows-r-library]
+    needs: [change-classifier, windows-r-library]
     if: ${{ contains(fromJSON(needs.change-classifier.outputs.lanes), 'full-r-stack') }}
     strategy:
       fail-fast: false
@@ -372,6 +373,7 @@ jobs:
           name: full-r-stack-windows-${{ matrix.part }}-evidence
           path: artifacts/verification
           if-no-files-found: warn
+          compression-level: 1
           retention-days: 14
 
       - name: Upload strict golden capture
@@ -380,12 +382,13 @@ jobs:
         with:
           name: full-r-stack-windows-golden-capture
           path: build/qt6-verification/golden-compatibility-r-stack-v2
+          compression-level: 0
           if-no-files-found: warn
           retention-days: 14
 
   windows-package-qualification:
     name: Required Windows x64 Package Qualification
-    needs: [change-classifier, code-health, quick, windows-r-library]
+    needs: [change-classifier, windows-r-library]
     if: ${{ contains(fromJSON(needs.change-classifier.outputs.lanes), 'windows-package-qualification') }}
     uses: ./.github/workflows/package-windows.yml
     with:
@@ -393,7 +396,7 @@ jobs:
 
   macos-package-qualification:
     name: Required macOS arm64 Package Qualification
-    needs: [change-classifier, code-health, quick]
+    needs: change-classifier
     if: ${{ contains(fromJSON(needs.change-classifier.outputs.lanes), 'macos-package-qualification') }}
     uses: ./.github/workflows/package-target.yml
     with:
@@ -401,13 +404,13 @@ jobs:
 
   linux-package-qualification:
     name: Required Linux x64 Package Qualification
-    needs: [change-classifier, code-health, quick]
+    needs: change-classifier
     if: ${{ contains(fromJSON(needs.change-classifier.outputs.lanes), 'linux-package-qualification') }}
     uses: ./.github/workflows/package-linux.yml
 
   packaging-contract-macos:
     name: Focused Native macOS Packaging Contracts
-    needs: [change-classifier, code-health, quick]
+    needs: change-classifier
     if: ${{ contains(fromJSON(needs.change-classifier.outputs.lanes), 'packaging-contract-macos') }}
     runs-on: macos-15
     timeout-minutes: 15

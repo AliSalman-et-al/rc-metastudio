@@ -6,7 +6,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -113,7 +112,7 @@ def _commit(cwd: Path, message: str, timestamp: str) -> str:
     return _git(cwd, "rev-parse", "HEAD")
 
 
-def test_local_code_health_works_with_only_the_comparison_history(tmp_path, monkeypatch):
+def test_code_health_emits_evidence_with_only_the_comparison_history(tmp_path, monkeypatch, capfd):
     for relative in ("scripts/code_health.py", "config/code-health.json"):
         target = tmp_path / relative
         target.parent.mkdir(parents=True)
@@ -121,6 +120,7 @@ def test_local_code_health_works_with_only_the_comparison_history(tmp_path, monk
     package = tmp_path / "src/rc_metastudio"
     package.mkdir(parents=True)
     (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "measure.py").write_text("def measure(value: int) -> int:\n    return value\n", encoding="utf-8")
     _git(tmp_path, "init", "--quiet")
     _git(tmp_path, "add", "src")
     _git(tmp_path, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "Initial checkout")
@@ -128,34 +128,11 @@ def test_local_code_health_works_with_only_the_comparison_history(tmp_path, monk
 
     verify.run_code_health("HEAD")
 
-    evidence = json.loads((tmp_path / "artifacts/code-health/final.json").read_text(encoding="utf-8"))
-    assert evidence["head"] == evidence["base"] == _git(tmp_path, "rev-parse", "HEAD")
-    assert evidence["gate"]["passed"]
-
-
-def test_code_health_emits_machine_readable_evidence_and_report(tmp_path: Path) -> None:
-    output = tmp_path / "evidence.json"
-    report = tmp_path / "report.txt"
-    result = subprocess.run(
-        [
-            sys.executable,
-            "scripts/code_health.py",
-            "--base",
-            "HEAD",
-            "--head",
-            "HEAD",
-            "--output",
-            str(output),
-            "--report",
-            str(report),
-            "--allow-fail",
-        ],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stderr
+    output = tmp_path / "artifacts/code-health/final.json"
+    report = output.with_suffix(".txt")
     payload = json.loads(output.read_text(encoding="utf-8"))
+    assert payload["head"] == payload["base"] == _git(tmp_path, "rev-parse", "HEAD")
+    assert payload["gate"]["passed"]
     assert payload["schema_version"] == 1
     assert set(payload["files"][0]["churn"]) == {"30", "90", "180"}
     assert "hotspot_score" in payload["files"][0]
@@ -176,7 +153,7 @@ def test_code_health_emits_machine_readable_evidence_and_report(tmp_path: Path) 
     } <= payload["typing"].keys()
     assert payload["dependency_tooling"]["tool"] == "grimp"
     assert "Code health" in report.read_text(encoding="utf-8")
-    assert "Code health" in result.stdout
+    assert "Code health" in capfd.readouterr().out
 
 
 def test_baseline_comparison_uses_recorded_artifact_measurements() -> None:

@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QLayout, QSizePolicy, QWi
 
 from rc_metastudio import adaptive_window, app_error_handler, r_worker
 from rc_metastudio.qt_layout import protect_scroll_settings
+from rc_metastudio.analysis.study_selection import AnalysisSheet
 from rc_metastudio.analysis.catalog import ONE_ARM_METRICS
 from rc_metastudio.results.plot_defaults import PLOT_STYLE_LABELS
 from rc_metastudio.qt_object_guard import required
@@ -523,12 +524,13 @@ class SmallStudyEffectsDialog(
         self.failure_label.setVisible(False)
         try:
             source_sheet = self._source_sheet or self.model.current_sheet
-            result = self.analysis_service.execute(self.model, request)
-            result = self._with_report_identity(result, request)
+            model = AnalysisSheet.capture(self.model, float(self.model.get_confidence_level()))
+            result = self.analysis_service.execute(model, request)
+            result = self._with_report_identity(result, request, model)
             if self._on_result is None:
                 raise TypeError("small-study effects dialog has no results owner")
             shown = self._on_result(result, source_sheet=source_sheet,
-                                    change_settings=self._change_settings_callback(request, source_sheet))
+                                    change_settings=self._change_settings_callback(request, source_sheet, model))
             if shown is not None and self._replaces is not None and not sip.isdeleted(self._replaces):
                 self._replaces.close()
             self.accept()
@@ -542,8 +544,7 @@ class SmallStudyEffectsDialog(
             )
             run_button.setEnabled(True)
 
-    def _change_settings_callback(self, request: SmallStudyEffectsRequest, source_sheet):
-        model = self.model.snapshot_for_analysis()
+    def _change_settings_callback(self, request: SmallStudyEffectsRequest, source_sheet, model: AnalysisSheet):
         parent, service, on_result = self.parentWidget(), self.analysis_service, self._on_result
 
         def reopen(_plot_parameters, origin):
@@ -555,11 +556,11 @@ class SmallStudyEffectsDialog(
 
         return reopen
 
-    def _with_report_identity(self, result, request: SmallStudyEffectsRequest):
+    def _with_report_identity(self, result, request: SmallStudyEffectsRequest, model: AnalysisSheet):
         from rc_metastudio.analysis.identity import dataset_identity, metric_label
-        metric = "Diagnostic odds ratio" if self.model.get_current_family() == "diagnostic" else metric_label(self.model)
-        context = dataset_identity(self.model, metric)
-        facts = [f"k = {len(self.model.get_studies())}"]
+        metric = "Diagnostic odds ratio" if model.get_current_family() == "diagnostic" else metric_label(model)
+        context = dataset_identity(model, metric)
+        facts = [f"k = {len(model.get_studies())}"]
         report = self._eligibility_report
         if report is not None:
             facts.extend(_eligibility_identity(report))
@@ -571,7 +572,7 @@ class SmallStudyEffectsDialog(
         procedures = [line for line in details.splitlines() if line and not line[0].isspace()
                       and line != "No formal method details are available."]
         procedures.extend(section.title for section in result.sections if section.kind == "image")
-        outcome = self.model.current_sheet.name
+        outcome = model.current_sheet.name
         result = replace(result, manuscript_title=f"{outcome[:1].upper() + outcome[1:]}: small-study effects ({metric.lower()})",
                          manuscript_comparison=context.partition('\n')[2], manuscript_methods=(
             "Small-study effects procedures run: " + "; ".join(procedures) + "." if procedures else "No formal small-study effects procedure was run."))

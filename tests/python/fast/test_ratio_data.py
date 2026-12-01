@@ -62,7 +62,7 @@ def test_ratio_inputs_survive_project_round_trip_renaming_and_reversal(tmp_path,
     record = RatioInput(estimate=.8, lower=.6, upper=1.1, confidence=90, source="reported", unit="person-months")
     unit.set_ratio_input(["Arm 1", "Arm 2"], record)
     from rc_metastudio.workspace.table_model import DatasetTableModel
-    DatasetTableModel(dataset=dataset, add_blank_study=False).rename_arm("Arm 1", "Active")
+    DatasetTableModel(dataset, add_blank_study=False).rename_arm("Arm 1", "Active")
     assert unit.ratio_input(["Active", "Arm 2"]) == record
     assert unit.ratio_input(["Arm 2", "Active"]).estimate == 1 / .8
     path = tmp_path / "ratios.rcms"

@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from rc_metastudio.analysis.request import make_analysis_request
 from rc_metastudio.results.contract import parse_analysis_result
-from rc_metastudio.results.r_presentation import _text_section_metadata
+from rc_metastudio.results.r_presentation import _TextSection, _text_section_metadata
 
 
 def test_expanded_summary_sections_keep_metadata_but_point_to_child_values():
-    sources = {
-        "Clinical interpretation": ("Summary", 0),
-        "Model information": ("Summary", 1),
-    }
+    entries = (
+        _TextSection("Clinical interpretation", "Summary", 0, "Clinical interpretation", "joint model"),
+        _TextSection("Model information", "Summary", 1, "Model information", "REML"),
+    )
     producer_sections = [
         {
             "id": "diagnostic.reitsma.meta.regression.summary",
@@ -20,7 +20,7 @@ def test_expanded_summary_sections_keep_metadata_but_point_to_child_values():
         }
     ]
 
-    sections = _text_section_metadata(sources, producer_sections)
+    sections = _text_section_metadata(entries, producer_sections)
     result = parse_analysis_result(
         {
             "version": 1,

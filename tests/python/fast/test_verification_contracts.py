@@ -33,6 +33,20 @@ def test_typing_before_direct_desktop(monkeypatch, unverified_context):
     assert calls == ['typing']
 
 
+def test_direct_desktop_reuses_matching_typing_receipt(monkeypatch, tmp_path):
+    monkeypatch.setattr(verification_evidence, "ROOT", tmp_path)
+    monkeypatch.setattr(verification_evidence, "source_digest", lambda _root: "source")
+    monkeypatch.setattr(verification_evidence.subprocess, "run", lambda command, **kwargs: subprocess.CompletedProcess(command, 0, "", ""))
+    build_root = tmp_path / "generated"
+    receipt = verification_evidence.run_typing(build_root)
+    monkeypatch.delenv("RCMS_E2E_CONTEXT", raising=False)
+
+    env = {verification_evidence.TYPING_RECEIPT_ENV: str(receipt)}
+    assert verify_rcms._desktop_typing(build_root, "source", env, native=False) == (str(receipt), None)
+    fresh, _ = verify_rcms._desktop_typing(build_root, "changed", env, native=False)
+    assert fresh != str(receipt)
+
+
 @pytest.mark.parametrize("mismatch", [None, "source_sha256", "build_root", "command", "stderr.log", "missing"])
 def test_typing_receipt_is_reused_only_for_the_same_completed_check(monkeypatch, tmp_path, mismatch):
     from scripts import verification_evidence as evidence_store

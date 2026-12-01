@@ -50,8 +50,12 @@ finish_candidate() {
   exit "$status"
 }
 trap finish_candidate EXIT
+compressor='gzip -6 -n'
+if command -v pigz >/dev/null 2>&1; then
+  compressor='pigz -6 -n -p 4'
+fi
 tar --sort=name --mtime='UTC 2020-01-01' --owner=0 --group=0 --numeric-owner \
-  -I 'gzip -9' -cf "$candidate_archive" -C "$(dirname -- "$archive_root")" -- "$archive_member"
+  -I "$compressor" -cf "$candidate_archive" -C "$(dirname -- "$archive_root")" -- "$archive_member"
 
 
 step "Extracting the archive and running native package qualification"
@@ -63,6 +67,7 @@ extracted_root="$extract_root/$archive_member"
 mv "$r_home" "$hidden_r_home"
 if ! env -u LD_LIBRARY_PATH xvfb-run -a env PATH="$extracted_root/R/bin" \
   "$python_exe" "$script_dir/assemble_packaged_smoke_evidence.py" \
+  --batch-sample-opens \
   --workflow-observation "$qualification_root/workflow-observation.json" \
   --surface-records "$qualification_root/surface-records.json" \
   --sample-observations "$qualification_root/sample-observations.json" \
@@ -91,7 +96,8 @@ import sys
 artifact, evidence, probe, smoke, r_sha, cursor_library_sha, cursor_source, cursor_deb_sha, repository, host_id, host_version, host_name, glibc = sys.argv[1:]
 probe_data = json.loads(Path(probe).read_text(encoding="utf-8"))
 smoke_data = json.loads(Path(smoke).read_text(encoding="utf-8"))
-digest = hashlib.sha256(Path(artifact).read_bytes()).hexdigest()
+with Path(artifact).open("rb") as stream:
+    digest = hashlib.file_digest(stream, "sha256").hexdigest()
 payload = {
     "schema_version": 1,
     "artifact": Path(artifact).name,

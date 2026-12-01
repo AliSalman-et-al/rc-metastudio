@@ -1,5 +1,3 @@
-from tests.e2e import r_oracle
-
 # SPDX-FileCopyrightText: 2026 Ali Salman and RC MetaStudio contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Drive application controls with the production R backend."""
@@ -64,6 +62,7 @@ from tests.analysis_regression.golden.support.golden_analysis import (
     parsed_numeric_sections,
 )
 from tests.e2e.plot_observations import load_saved_analysis
+from tests.e2e import r_oracle
 from tests.sample_projects import SAMPLE_FILES
 
 EVIDENCE = (
@@ -692,9 +691,9 @@ def add_named_sheet(app, window, name, diagnostic=False):
         key_clicks(edit, name)
         mouse_click(wizard.button(QtWidgets.QWizard.WizardButton.FinishButton), QtCore.Qt.MouseButton.LeftButton)
     QtCore.QTimer.singleShot(0, finish)
-    mouse_click(window.add_sheet_button, QtCore.Qt.MouseButton.LeftButton)
+    mouse_click(window.sheet_strip.add_button, QtCore.Qt.MouseButton.LeftButton)
     assert window.model.current_sheet.name == name
-    assert window.sheet_tabs.tabText(window.sheet_tabs.currentIndex()) == name
+    assert window.sheet_strip.tabs.tabText(window.sheet_strip.tabs.currentIndex()) == name
     assert window.model.current_sheet.data_type == (analysis_catalog.DIAGNOSTIC if diagnostic else analysis_catalog.CONTINUOUS)
     record_step("added-continuous-sheet", window)
 
@@ -722,7 +721,7 @@ def sheets_persist(app, window):
     from rc_metastudio.project.adapter import dataset_to_project
     assert window.open(str(ROOT / "tests/fixtures/desktop-projects/amino.rcms"), raise_on_error=True)
     add_named_sheet(app, window, "Third")
-    tabs = window.sheet_tabs
+    tabs = window.sheet_strip.tabs
     tabs.setCurrentIndex(0)
     table = window.tableView
     model = window.model
@@ -782,8 +781,8 @@ def sheets_persist(app, window):
 
 
 def sheets_edges(app, window):
-    sheets(app, window)
-    tabs = window.sheet_tabs
+    assert window.open(str(ROOT / "tests/fixtures/desktop-projects/amino.rcms"), raise_on_error=True)
+    tabs = window.sheet_strip.tabs
     def reject_name(name):
         window._rename_sheet(0)
         rename_sheet_inline(app, window, name, invalid=True)
@@ -882,7 +881,7 @@ def sheets_swap(app, window):
     assert not window.action_swap_arms.isEnabled()
     add_named_sheet(app, window, "Diagnostic 2", diagnostic=True)
     for index in (0, 1, 0):
-        window.sheet_tabs.setCurrentIndex(index)
+        window.sheet_strip.tabs.setCurrentIndex(index)
         assert not window.action_swap_arms.isEnabled()
     record_step("diagnostic-swap-disabled", window)
 
@@ -899,9 +898,9 @@ def sheets_legacy(app, window):
         assert window.open(str(source), raise_on_error=True)
         rows = [row for row in baseline if row["file"] == filename]
         names = [row["pair"]["outcome"] if sum(r["pair"]["outcome"] == row["pair"]["outcome"] for r in rows) == 1 else row["pair"]["outcome"] + " — " + row["pair"]["follow_up"] for row in rows]
-        assert [window.sheet_tabs.tabText(i) for i in range(window.sheet_tabs.count())] == names
+        assert [window.sheet_strip.tabs.tabText(i) for i in range(window.sheet_strip.tabs.count())] == names
         for index, row in enumerate(rows):
-            window.sheet_tabs.setCurrentIndex(index)
+            window.sheet_strip.tabs.setCurrentIndex(index)
             view = analyze(app, window, row["method"], estimator="DL", diagnostic_metrics=("sens", "spec", "dor")
                            if window.model.get_current_family() == "diagnostic" else None)
             actual = parsed_numeric_sections(view.results)
@@ -942,7 +941,7 @@ def sheets(app, window):
         return dataset_to_project(dataset)
     assert window.open(str(ROOT / "tests/fixtures/desktop-projects/amino.rcms"), raise_on_error=True)
     assert_study_grid(app, window)
-    tabs = window.sheet_tabs
+    tabs = window.sheet_strip.tabs
     original_palette = app.palette()
     dark_palette = QtGui.QPalette(original_palette)
     dark_palette.setColor(QtGui.QPalette.ColorRole.Window, QtGui.QColor("#202020"))
@@ -952,8 +951,8 @@ def sheets(app, window):
         app.processEvents()
         assert "#202020" in tabs.styleSheet()
         assert "#eeeeee" in tabs.styleSheet()
-        assert "#eeeeee" in window.add_sheet_button.styleSheet()
-        assert window.sheet_tab_content.palette().color(QtGui.QPalette.ColorRole.Window).name() == "#202020"
+        assert "#eeeeee" in window.sheet_strip.add_button.styleSheet()
+        assert window.sheet_strip.tab_content.palette().color(QtGui.QPalette.ColorRole.Window).name() == "#202020"
         assert not tabs._updating_palette
         record_step("sheets-dark-palette", window)
     finally:
@@ -971,7 +970,7 @@ def sheets(app, window):
         tabs.setCurrentIndex(index)
         app.processEvents()
         rect = tabs.tabRect(index)
-        viewport = window.sheet_tab_scroll.viewport()
+        viewport = window.sheet_strip.tab_scroll.viewport()
         visible = QtCore.QRect(tabs.mapTo(viewport, rect.topLeft()), rect.size())
         assert tabs.fontMetrics().horizontalAdvance(tabs.tabText(index)) > 0
         assert rect.width() > 24
@@ -1004,7 +1003,7 @@ def sheets(app, window):
     before_cancel = project(window.model.dataset)
     undo_before = window.action_undo.isEnabled()
     QtCore.QTimer.singleShot(0, lambda: app.activeModalWidget().reject())
-    mouse_click(window.add_sheet_button, QtCore.Qt.MouseButton.LeftButton)
+    mouse_click(window.sheet_strip.add_button, QtCore.Qt.MouseButton.LeftButton)
     assert project(window.model.dataset) == before_cancel
     assert window.action_undo.isEnabled() == undo_before
     record_step("add-sheet-cancelled", window)
@@ -1042,15 +1041,30 @@ def sheets(app, window):
     assert not window.model.current_sheet.rows
     window.action_redo.trigger()
     tabs.setCurrentIndex(0)
-    window.activateWindow()
-    table.setFocus()
-    app.processEvents()
-    key_click(table, QtCore.Qt.Key.Key_PageDown, QtCore.Qt.KeyboardModifier.ControlModifier)
-    assert tabs.currentIndex() == 1
-    key_click(table, QtCore.Qt.Key.Key_PageUp, QtCore.Qt.KeyboardModifier.ControlModifier)
-    assert tabs.currentIndex() == 0
-    key_click(table, QtCore.Qt.Key.Key_PageDown, QtCore.Qt.KeyboardModifier.ControlModifier)
-    assert tabs.currentIndex() == 1
+    _focus_workspace_grid(app, window)
+    tab_order = tuple(tabs.tabData(index) for index in range(tabs.count()))
+    for key, expected in ((QtCore.Qt.Key.Key_PageDown, 1), (QtCore.Qt.Key.Key_PageUp, 0),
+                          (QtCore.Qt.Key.Key_PageDown, 1)):
+        assert table.hasFocus(), (key, app.focusWidget())
+        key_click(table, key, QtCore.Qt.KeyboardModifier.ControlModifier)
+        assert tabs.currentIndex() == expected, (key, tabs.currentIndex(), app.focusWidget())
+        assert window.model.current_sheet_id == tab_order[expected]
+        assert required(window.workspace.runtime, "active project").current_sheet_id == tab_order[expected]
+        assert tuple(tabs.tabData(index) for index in range(tabs.count())) == tab_order
+    record_step("sheet-shortcuts", window, selected=window.model.current_sheet_id, order=tab_order)
+    original_name = tabs.tabText(1)
+    for draft in ("", "Renamed while switching"):
+        window._rename_sheet(1)
+        required(window.sheet_name_edit).setText(draft)
+        tabs.setCurrentIndex(0)
+        assert window.sheet_name_edit is None
+        assert tabs.currentIndex() == 0 and window.model.current_sheet_id == tab_order[0]
+        assert tabs.tabText(1) == (draft or original_name)
+        if draft:
+            window.action_undo.trigger()
+            assert tabs.tabText(1) == original_name
+    tabs.setCurrentIndex(1)
+    record_step("sheet-switch-during-rename", window, names=[tabs.tabText(i) for i in range(tabs.count())])
     cast(Callable[..., None], QTest.mousePress)(tabs, QtCore.Qt.MouseButton.LeftButton, pos=tabs.tabRect(2).center())
     cast(Callable[..., None], QTest.mouseMove)(tabs, tabs.tabRect(3).center(), 100)
     mouse_release(tabs, QtCore.Qt.MouseButton.LeftButton, pos=tabs.tabRect(3).center())
@@ -1110,14 +1124,17 @@ def sheets(app, window):
 
 
 def verify_sheet_strip(app, window, screens):
-    tabs = window.sheet_tabs
+    from rc_metastudio.project.adapter import dataset_to_project
+    from rc_metastudio.project.archive import save_project
+
+    tabs = window.sheet_strip.tabs
     app.processEvents()
     last = tabs.tabRect(tabs.count() - 1)
-    plus = tabs.mapFromGlobal(window.add_sheet_button.mapToGlobal(QtCore.QPoint(0, 0)))
+    plus = tabs.mapFromGlobal(window.sheet_strip.add_button.mapToGlobal(QtCore.QPoint(0, 0)))
     assert 0 <= plus.x() - last.right() <= 10, (last, plus)
-    assert not window.sheet_scroll_left.isVisible()
+    assert not window.sheet_strip.scroll_left.isVisible()
     assert tabs.visibleRegion().boundingRect().height() == tabs.height()
-    assert window.add_sheet_button.visibleRegion().boundingRect().size() == window.add_sheet_button.size()
+    assert window.sheet_strip.add_button.visibleRegion().boundingRect().size() == window.sheet_strip.add_button.size()
     assert window.sheet_strip.mapTo(window, QtCore.QPoint()).y() >= window.tableView.mapTo(window, window.tableView.rect().bottomLeft()).y()
     tabs.setCurrentIndex(0)
     name_width = window.tableView.columnWidth(window.model.NAME)
@@ -1125,7 +1142,7 @@ def verify_sheet_strip(app, window, screens):
     window.resize(1024, 700)
     app.processEvents()
     app.processEvents()
-    grid_scroll = window.sheet_grid_scrollbar
+    grid_scroll = window.sheet_strip.grid_scrollbar
     native_scroll = window.tableView.horizontalScrollBar()
     assert grid_scroll.isVisible() and grid_scroll.maximum() > 0
     option = QtWidgets.QStyleOptionSlider()
@@ -1173,31 +1190,41 @@ def verify_sheet_strip(app, window, screens):
             assert abs(colour.lightness() - palette.color(QtGui.QPalette.ColorRole.Window).lightness()) < 40, (colour.name(), tabs.palette().color(QtGui.QPalette.ColorRole.Window).name())
         record_step("sheet-strip-" + theme, window)
     app.setPalette(original_palette)
+    project = dataset_to_project(window.model.dataset)
+    empty_sheet = next(sheet for sheet in project["sheets"] if not sheet["rows"])
     for index in range(20):
-        add_named_sheet(app, window, f"Long outcome {index + 1}: mortality and treatment response")
-    assert window.sheet_scroll_left.isVisible() and window.sheet_scroll_right.isVisible()
-    scroll = window.sheet_tab_scrollbar
+        project["sheets"].append(dict(
+            empty_sheet, id=f"overflow-{index + 1}",
+            name=f"Long outcome {index + 1}: mortality and treatment response",
+        ))
+    fixture = WORK / "sheet-strip-overflow.rcms"
+    save_project(fixture, project, dict(schema_version=3, current_sheet_id=project["sheets"][-1]["id"]))
+    assert window.open(str(fixture), raise_on_error=True)
+    app.processEvents()
+    app.processEvents()
+    assert window.sheet_strip.scroll_left.isVisible() and window.sheet_strip.scroll_right.isVisible()
+    scroll = window.sheet_strip.tab_scrollbar
     app.processEvents()
     app.processEvents()
     before_scroll = scroll.value()
-    mouse_click(window.sheet_scroll_left, QtCore.Qt.MouseButton.LeftButton, window.sheet_scroll_left.rect().center())
+    mouse_click(window.sheet_strip.scroll_left, QtCore.Qt.MouseButton.LeftButton, window.sheet_strip.scroll_left.rect().center())
     app.processEvents()
     assert scroll.value() < before_scroll, (scroll.value(), before_scroll, scroll.maximum())
     before_scroll = scroll.value()
-    record_step("sheet-strip-before-right-arrow", window, scroll=scroll.value(), maximum=scroll.maximum(), left=str(window.sheet_scroll_left.geometry()), right=str(window.sheet_scroll_right.geometry()))
-    assert window.sheet_scroll_right.isEnabled()
-    for button in (window.sheet_scroll_left, window.sheet_scroll_right):
+    record_step("sheet-strip-before-right-arrow", window, scroll=scroll.value(), maximum=scroll.maximum(), left=str(window.sheet_strip.scroll_left.geometry()), right=str(window.sheet_strip.scroll_right.geometry()))
+    assert window.sheet_strip.scroll_right.isEnabled()
+    for button in (window.sheet_strip.scroll_left, window.sheet_strip.scroll_right):
         assert button.width() > 0
         assert button.visibleRegion().boundingRect().size() == button.size()
-    mouse_click(window.sheet_scroll_right, QtCore.Qt.MouseButton.LeftButton, window.sheet_scroll_right.rect().center())
+    mouse_click(window.sheet_strip.scroll_right, QtCore.Qt.MouseButton.LeftButton, window.sheet_strip.scroll_right.rect().center())
     app.processEvents()
-    assert scroll.value() > before_scroll, (scroll.value(), before_scroll, scroll.maximum(), str(window.sheet_scroll_right.geometry()))
+    assert scroll.value() > before_scroll, (scroll.value(), before_scroll, scroll.maximum(), str(window.sheet_strip.scroll_right.geometry()))
     for index in (0, tabs.count() - 1, 10):
         tabs.setCurrentIndex(index)
         app.processEvents()
         rect = tabs.tabRect(index)
-        rect.moveTopLeft(tabs.mapTo(window.sheet_tab_scroll.viewport(), rect.topLeft()))
-        assert window.sheet_tab_scroll.viewport().rect().contains(rect), (index, rect, window.sheet_tab_scroll.viewport().rect())
+        rect.moveTopLeft(tabs.mapTo(window.sheet_strip.tab_scroll.viewport(), rect.topLeft()))
+        assert window.sheet_strip.tab_scroll.viewport().rect().contains(rect), (index, rect, window.sheet_strip.tab_scroll.viewport().rect())
         assert tabs.tabToolTip(index) == window.model.current_sheet.name
         em = tabs.fontMetrics().height()
         assert 4 * em <= rect.width() <= 12 * em, (index, rect.width(), em)
@@ -1207,8 +1234,8 @@ def verify_sheet_strip(app, window, screens):
     app.processEvents()
     app.processEvents()
     rect = tabs.tabRect(tabs.currentIndex())
-    rect.moveTopLeft(tabs.mapTo(window.sheet_tab_scroll.viewport(), rect.topLeft()))
-    assert window.sheet_tab_scroll.viewport().rect().contains(rect), (rect, window.sheet_tab_scroll.viewport().rect())
+    rect.moveTopLeft(tabs.mapTo(window.sheet_strip.tab_scroll.viewport(), rect.topLeft()))
+    assert window.sheet_strip.tab_scroll.viewport().rect().contains(rect), (rect, window.sheet_strip.tab_scroll.viewport().rect())
     edit = required(window.sheet_name_edit)
     assert edit.mapToGlobal(QtCore.QPoint()) == tabs.mapToGlobal(tabs.tabRect(tabs.currentIndex()).topLeft())
     assert edit.visibleRegion().boundingRect().size() == edit.size()
@@ -1232,11 +1259,11 @@ def verify_sheet_strip(app, window, screens):
     assert [sheet.id for sheet in window.model.dataset.sheets] == before
     app.processEvents()
     assert window.grab().save(str(screens / "slice10-tabs-overflow.png"))
-    assert window.add_sheet_button.visibleRegion().boundingRect().size() == window.add_sheet_button.size()
-    plus_rect = window.add_sheet_button.rect()
-    plus_rect.moveTopLeft(window.add_sheet_button.mapTo(window.sheet_strip, QtCore.QPoint()))
+    assert window.sheet_strip.add_button.visibleRegion().boundingRect().size() == window.sheet_strip.add_button.size()
+    plus_rect = window.sheet_strip.add_button.rect()
+    plus_rect.moveTopLeft(window.sheet_strip.add_button.mapTo(window.sheet_strip, QtCore.QPoint()))
     assert window.sheet_strip.rect().contains(plus_rect)
-    grid_scroll = window.sheet_grid_scrollbar
+    grid_scroll = window.sheet_strip.grid_scrollbar
     native_scroll = window.tableView.horizontalScrollBar()
     window.tableView.setColumnWidth(0, window.width() * 2)
     app.processEvents()
@@ -1621,7 +1648,7 @@ def csv_import(app, window):
     assert page.isComplete(), page.import_status.text()
     record_step("csv-preview", wizard, rows=3, file=str(csv))
     window._handle_wizard_results(wizard.get_results())
-    assert window.sheet_tabs.tabText(window.sheet_tabs.currentIndex()).strip()
+    assert window.sheet_strip.tabs.tabText(window.sheet_strip.tabs.currentIndex()).strip()
     wizard.close()
     assert (
         str(window.model.data(window.model.index(0, window.model.NAME)))
@@ -1669,7 +1696,7 @@ def csv_import(app, window):
     record_step("csv-effects-only-preview", effects_wizard, file=str(effects_path))
     window._handle_wizard_results(effects_wizard.get_results())
     effects_wizard.close()
-    assert window.sheet_tabs.tabText(window.sheet_tabs.currentIndex()) == "reported-effects"
+    assert window.sheet_strip.tabs.tabText(window.sheet_strip.tabs.currentIndex()) == "reported-effects"
     assert [study.label for study in window.model.get_studies(False)] == ["Reported A", "Reported B"]
     assert float(window.model.data(window.model.index(0, window.model.OUTCOMES[0]))) == 0.5
     record_step("csv-effects-only-imported", window, rows=2)

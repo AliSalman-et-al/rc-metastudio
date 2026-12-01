@@ -245,37 +245,58 @@ def _workflow_observation_payload(observations: dict[str, dict]) -> dict:
     }
 
 
-def capture_sample_observations(
-    executable: Path, *, sample_root: Path, output: Path
-) -> None:
-    """Open every shipped sample through the executable and record identities."""
-    manifest = json.loads((sample_root / "manifest.json").read_text(encoding="utf-8"))
-    projects = manifest["projects"]
+def _sample_open_jobs(sample_root: Path, report_directory: Path, projects: list[dict]) -> list[tuple[Path, Path, dict]]:
     listed = [item["file"] for item in projects]
     shipped = {path.relative_to(sample_root).as_posix() for path in sample_root.rglob("*.rcms")}
     if not shipped or len(listed) != len(set(listed)) or set(listed) != shipped:
         raise ValueError("sample inventory differs from shipped projects")
-    records = []
+    jobs = []
     for item in projects:
         path = sample_root / item["file"]
         if (not path.resolve().is_relative_to(sample_root.resolve())
                 or hashlib.sha256(path.read_bytes()).hexdigest() != item["sha256"]):
             raise ValueError("sample inventory hash or path differs from shipped project")
-        report_path = output.parent / ("open-" + path.stem + ".json")
+        report_path = report_directory / ("open-" + path.stem + ".json")
+        jobs.append((report_path, path, item))
+    if len({report.resolve() for report, _, _ in jobs}) != len(jobs):
+        raise ValueError("sample inventory has conflicting report paths")
+    return jobs
+
+
+def _sample_open_record(report_path: Path, path: Path, item: dict, exit_code: int) -> dict:
+    report = json.loads(report_path.read_text(encoding="utf-8")) if report_path.is_file() else {}
+    return {
+        "project": path.name,
+        "sha256": item["sha256"],
+        "semantic_sha256": item["semantic_sha256"],
+        "opened_in_packaged_application": (
+            exit_code == 0 and report.get("opened") is True
+            and Path(report["project"]).resolve() == path.resolve()
+        ),
+    }
+
+
+def capture_sample_observations(
+    executable: Path, *, sample_root: Path, output: Path, batch: bool = False,
+) -> None:
+    """Open every shipped sample through the executable and record identities."""
+    manifest = (sample_root / "manifest.json").read_bytes()
+    jobs = _sample_open_jobs(sample_root, output.parent, json.loads(manifest)["projects"])
+    for report, _, _ in jobs:
+        report.unlink(missing_ok=True)
+
+    environment = dict(os.environ)
+    environment.pop("RCMS_PACKAGE_SMOKE_EVIDENCE", None)
+    records = []
+    for group in (jobs,) if batch else ((job,) for job in jobs):
+        paths = [str(path) for report, project, _ in group for path in (report, project)]
         result = _run_packaged(
             executable,
-            ["--automation-package-open-report", str(report_path), str(path)],
-            check=False,
-            environment={key: value for key, value in os.environ.items() if key != "RCMS_PACKAGE_SMOKE_EVIDENCE"},
+            ["--automation-package-open-report", *paths],
+            check=False, environment=environment,
         )
-        report = json.loads(report_path.read_text(encoding="utf-8")) if report_path.is_file() else {}
-        records.append({
-            "project": path.name,
-            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-            "semantic_sha256": item["semantic_sha256"],
-            "opened_in_packaged_application": result.returncode == 0 and report.get("opened") is True,
-        })
-    output.write_text(json.dumps({"passed": all(item["opened_in_packaged_application"] for item in records), "manifest_sha256": hashlib.sha256((sample_root / "manifest.json").read_bytes()).hexdigest(), "projects": records}, indent=2) + "\n", encoding="utf-8")
+        records.extend(_sample_open_record(report, path, item, result.returncode) for report, path, item in group)
+    output.write_text(json.dumps({"passed": all(item["opened_in_packaged_application"] for item in records), "manifest_sha256": hashlib.sha256(manifest).hexdigest(), "projects": records}, indent=2) + "\n", encoding="utf-8")
 
 
 def assemble(
@@ -387,6 +408,25 @@ def _identity(observation: dict) -> dict:
     }
 
 
+def _surface_observations(args: argparse.Namespace) -> list[Path]:
+    if not args.use_recorded_surfaces:
+        return capture_atomic_observations(args.executable, runtime_probe=args.runtime_probe, surface_directory=args.surface_directory)
+    records = [args.surface_directory / f"surface-{scale}.json" for scale in smoke_contract.SURFACE_SCALES]
+    if not args.runtime_probe.is_file() or not all(record.is_file() for record in records):
+        raise ValueError("Recorded runtime probe and every native surface observation are required.")
+    return records
+
+
+def _write_combined_surfaces(output: Path, records: list[Path]) -> None:
+    if output.is_dir():
+        return
+    combined = []
+    for record in records:
+        payload = json.loads(record.read_text(encoding="utf-8"))
+        combined.extend(payload.get("scales", [payload]))
+    output.write_text(json.dumps(combined, indent=2) + "\n", encoding="utf-8")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--workflow-observation", type=Path, required=True)
@@ -400,6 +440,8 @@ def main() -> int:
     parser.add_argument("--sample-root", type=Path)
     parser.add_argument("--sample-path", type=Path)
     parser.add_argument("--log-path", type=Path)
+    parser.add_argument("--batch-sample-opens", action="store_true")
+    parser.add_argument("--use-recorded-surfaces", action="store_true")
     args = parser.parse_args()
     for name in (
         "workflow_observation", "surface_records", "sample_observations", "output",
@@ -413,17 +455,10 @@ def main() -> int:
     if args.executable:
         if not args.runtime_probe or not args.surface_directory:
             parser.error("--executable requires --runtime-probe and --surface-directory")
-        records = capture_atomic_observations(args.executable, runtime_probe=args.runtime_probe, surface_directory=args.surface_directory)
-        combined = []
-        for record in records:
-            payload = json.loads(record.read_text(encoding="utf-8"))
-            combined.extend(payload.get("scales", [payload]))
-        if not args.surface_records.is_dir():
-            args.surface_records.write_text(
-                json.dumps(combined, indent=2) + "\n", encoding="utf-8"
-            )
+        _write_combined_surfaces(args.surface_records, _surface_observations(args))
         if args.sample_root:
-            capture_sample_observations(args.executable, sample_root=args.sample_root, output=args.sample_observations)
+            capture_sample_observations(args.executable, sample_root=args.sample_root, output=args.sample_observations,
+                                        batch=args.batch_sample_opens)
         if not args.sample_path:
             parser.error("--executable requires --sample-path")
         worker_smoke = capture_worker_smoke(

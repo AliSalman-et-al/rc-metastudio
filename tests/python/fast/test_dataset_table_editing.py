@@ -49,7 +49,7 @@ def test_single_arm_headers_are_safe_before_view_hides_reserved_columns(data_typ
     sheet = analysis_dataset.Sheet(SheetId("single"), "Measurement", data_type,
         sub_type=subtype, arms=[analysis_dataset.Arm(ArmId("participants"), "Participants")])
     model = dataset_table_model.DatasetTableModel(
-        dataset=analysis_dataset.Dataset(sheets=[sheet]), add_blank_study=False)
+        analysis_dataset.Dataset(sheets=[sheet]), add_blank_study=False)
     headers = [model.headerData(column, Qt.Orientation.Horizontal, role) for column in model.RAW_DATA]
     assert headers[len(fields):] == [""] * len(fields)
     if role == Qt.ItemDataRole.DisplayRole:
@@ -148,7 +148,7 @@ def _sheet_model(data_type, label="Alpha", add_blank_study=False):
     unit = AnalysisUnit(sheet)
     sheet.rows.append(analysis_dataset.StudyRow(RowId("study1"), label, unit, include=bool(label)))
     return dataset_table_model.DatasetTableModel(
-        dataset=analysis_dataset.Dataset(sheets=[sheet]), add_blank_study=add_blank_study)
+        analysis_dataset.Dataset(sheets=[sheet]), add_blank_study=add_blank_study)
 
 
 def _diagnostic_model_with_empty_cells():
@@ -221,7 +221,7 @@ def test_open_display_refresh_does_not_edit_archived_study_data(tmp_path):
     session = WorkspaceSession()
 
     def install(runtime):
-        table = dataset_table_model.DatasetTableModel(dataset=runtime.dataset)
+        table = dataset_table_model.DatasetTableModel(runtime)
         table.set_current_sheet(runtime.current_sheet_id)
         table.recalculate_display_scale()
         table.sort_studies(table.OUTCOMES[0], reverse=False)
@@ -245,7 +245,7 @@ def test_effect_edit_failure_preserves_the_previous_standard_error(monkeypatch):
     study = analysis_dataset.StudyRow(RowId("study"), "Study", unit)
     sheet.rows.append(study)
     model = dataset_table_model.DatasetTableModel(
-        dataset=analysis_dataset.Dataset(sheets=[sheet]), add_blank_study=False,
+        analysis_dataset.Dataset(sheets=[sheet]), add_blank_study=False,
     )
     model.set_current_sheet(sheet.id)
     errors = []

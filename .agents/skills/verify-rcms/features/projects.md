@@ -25,7 +25,7 @@ legacy migrations, crash durability or exhaustive persistence coverage.
 - XLSX import streams formula/value rows and merge/visibility metadata. It rejects worksheet extents above 100,000 rows, 512 columns or 1,000,000 cells before materializing the grid. Second-open failure cleanup and headerless first-row date handling have separate parser failure checks.
 - `project-table-covariates` creates numeric Dose and factor Region through their dialogs, pastes/copies a 19×2 clipboard rectangle, undoes/redoes once, sorts through the actual name-header context menu, and saves/reopens. Compare study identity, inclusion and attached covariates before/after. Sorting changes display order, not canonical dataset identity. Run the reopened Dose regression and Region subgroup with independent numerical fits. It also converts/edits a covariate type, renames/deletes/undoes it, reopens the saved result and checks the other sheet remains unchanged.
 - `project-shell` opens through the real Open action with a test-owned picker path, edits a name, cancels a dirty-open prompt, saves through Save As, opens the recent-file action, and reads the actual About dialog. The accepted name and clean state must survive.
-- `ux-improvements` checks sorted paste by stable study identity, sparse fill/copy, quoted clipboard round trips and rejected-paste rollback. Sorted paste and sparse fill include undo/redo, selected-cell clearing and save/reopen. Its clipboard substitute isolates these checks from the user's clipboard.
+- `ux-improvements` checks sorted paste by stable study identity, sparse fill/copy, quoted clipboard round trips and rejected-paste rollback. The raw-measurement paste also checks an odds ratio against the pasted counts, a skipped nonnumeric cell, manual exclusion, one-step undo/redo and save/reopen. Its clipboard substitute isolates these checks from the user's clipboard.
 
 These add to `editing`, `csv`, and the eight original New Dataset workflows plus the HR/IRR metric variants. Use `sheets-edges` for additional deletion states and `xlsx-import` for workbook import. Drive the specific navigation state, dirty-close response, shortcut, picker or early import page when it changes.
 
@@ -83,7 +83,9 @@ metafor regression/subgroup comparisons remain part of that workflow.
 `project-structure` also checks that selecting sheets leaves a saved project clean,
 Open requires no save prompt after navigation, deliberate data edits remain dirty
 across navigation, undo/redo restores that state, and explicit Save remembers the
-selected sheet. These paths use isolated settings and owned output files.
+selected sheet. It opens a project with no saved selection, checks that the first
+outcome is selected in both the table and session, and verifies that Save/reopen
+retains it. These paths use isolated settings and owned output files.
 - **Table:** inclusion checkbox, header Include All/Exclude All, row deletion confirmation, sorting, rectangular copy/paste and clear. Trigger `action_copy`/`action_paste`; assert clipboard/live values, trailing-row expansion and one undo transaction. Invalid bulk data must roll back the whole operation. Sorting must retain values, covariates and inclusion attached to study IDs, not row positions. Auto-fit must not alter data.
 - **Confidence:** `action_change_confidence_level` → `ConfidenceLevelDialog.confidence_level_spinbox` → `button_box` OK. Check `confidence_button`, actual analysis intervals, undo/redo, save/reopen and inherited parameters.
 - **Dirty actions:** Open/New/Import/Close/Quit on an unsaved project: Cancel preserves live project and destination; No proceeds; Yes proceeds only after successful save. Cancelled/failed Save As must preserve the unsaved project. Use test-owned files and record the actual prompt/action/recovered state.
@@ -207,7 +209,7 @@ start-page import action with a controlled file-picker result.
   name-cell rectangle and nonuniform interior viewport pixels. `xlsx-import`
   repeats this rendering proof in light/dark palettes before grid capture.
 
-The `sheets` drive also proves inline rename and Escape/invalid-name recovery, adjacent add-button geometry, context Move left with undo, and full active-tab visibility across 20 long-named sheets. It captures the flat strip in light/dark palettes and overflow. A shared horizontal scrollbar in the strip follows the grid range and hides when the grid fits. The drive captures amino at 1024×700 with an expanded study-name column, drags the strip thumb in both directions, checks grid-to-strip scrolling, and asserts hidden-on-fit at 1600×828. The tab separators, content background and add button follow the light/dark palette.
+The `sheets` drive also proves inline rename and Escape/invalid-name recovery, adjacent add-button geometry, context Move left with undo, and full active-tab visibility after reopening a generated project with 20 long-named outcomes. Ctrl+PageUp/PageDown checks tab order and confirms that the displayed outcome and workspace selection move together. It captures the flat strip in light/dark palettes and overflow. A shared horizontal scrollbar in the strip follows the grid range and hides when the grid fits. The drive captures amino at 1024×700 with an expanded study-name column, drags the strip thumb in both directions, checks grid-to-strip scrolling, and asserts hidden-on-fit at 1600×828. The tab separators, content background and add button follow the light/dark palette.
 
 The overflow proof also narrows the window during inline rename and checks both tab/editor visibility and alignment. Arrow visibility is deferred out of the scroll-area range signal to avoid re-entering the active layout.
 

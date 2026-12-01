@@ -190,10 +190,13 @@ if [ "$skip_smoke" -eq 0 ]; then
       --stdout "$extracted_stdout" --stderr "$extracted_stderr" -- "$@"
   }
   : > "$extracted_hang_trace"
+  rm -f "$extracted_probe"
   run_extracted "$extracted_app/Contents/MacOS/RCMetaStudio" --automation-package-runtime-probe "$extracted_probe"
+  baseline_dpr="$("$python_exe" -c 'import json,sys; print(json.load(open(sys.argv[1]))["qt"]["baseline_device_pixel_ratio"])' "$extracted_probe")"
   surface_scales="$("$python_exe" "$repo_root/scripts/packaged_smoke_contract.py")"
   while IFS= read -r scale; do
-    QT_SCALE_FACTOR="$scale" RCMS_PACKAGE_BASELINE_DPR="$("$python_exe" -c 'import json,sys; print(json.load(open(sys.argv[1]))["qt"]["baseline_device_pixel_ratio"])' "$extracted_probe")" \
+    rm -f "$extracted_surfaces/surface-$scale.json"
+    QT_SCALE_FACTOR="$scale" RCMS_PACKAGE_BASELINE_DPR="$baseline_dpr" RCMS_PACKAGE_LOCALE=de_DE \
       RCMS_AUTOMATION_SMOKE_LOG="$extracted_smoke_log" RCMS_PACKAGED_PROCESS_TIMEOUT_SECONDS=60 \
       run_extracted "$extracted_app/Contents/MacOS/RCMetaStudio" --automation-package-surface-smoke "$extracted_surfaces/surface-$scale.json" "$scale"
   done <<< "$surface_scales"
@@ -202,6 +205,7 @@ if [ "$skip_smoke" -eq 0 ]; then
     RCMS_R_HOME="$extracted_r_home" \
     RCMS_R_LIBS="$extracted_r_lib" \
     "$python_exe" "$repo_root/scripts/assemble_packaged_smoke_evidence.py" \
+    --batch-sample-opens --use-recorded-surfaces \
     --workflow-observation "$extracted_workflow" \
     --surface-records "$extracted_surfaces" \
     --sample-observations "$extracted_samples" \

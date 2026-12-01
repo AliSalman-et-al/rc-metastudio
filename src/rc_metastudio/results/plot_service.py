@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import gzip
+import math
 import os
 import shutil
 import tempfile
@@ -26,13 +27,42 @@ from rc_metastudio.results.plot_geometry import A4_CONTENT_HEIGHT_INCHES
 
 
 @dataclass(frozen=True, slots=True)
+class PlotExportLayout:
+    height: float
+    minimum_width: float = 0.0
+    can_paginate: bool = False
+
+    @property
+    def minimum_mm(self) -> float:
+        return math.ceil(self.minimum_width * 254 - 1e-9) / 10
+
+
+@dataclass(frozen=True, slots=True)
+class PlotExportSelection:
+    extension: str
+    width: float
+    layout: PlotExportLayout
+    dpi: int
+    include_title: bool
+    paginate_pdf: bool
+
+
+@dataclass(frozen=True, slots=True)
 class PlotExportGeometry:
     width: float
     height: float
     native_dpi: int = 96
     text_per_inch: tuple[float, float] = (0.0, 0.0)
-    forest_measurement: Callable[[float, bool], tuple[float, float] | None] | None = None
-    check_layout: Callable[[float, bool], None] | None = None
+    measure: Callable[[float, bool], PlotExportLayout] | None = None
+    is_forest: bool = False
+
+    def layout(self, width: float, include_title: bool) -> PlotExportLayout:
+        if self.measure is not None:
+            return self.measure(width, include_title)
+        return self.scaled_layout(width)
+
+    def scaled_layout(self, width: float) -> PlotExportLayout:
+        return PlotExportLayout(width * (self.height / self.width))
 
 
 class PlotServiceError(RuntimeError):
@@ -60,11 +90,9 @@ class PlotService:
         if not params_path:
             return PlotExportGeometry(width, height)
         if uses_forest_layout(capability.plot_kind):
-            return PlotExportGeometry(width, height, forest_measurement=partial(
-                r_operations.forest_export_dimensions, params_path,
-            ))
+            return PlotExportGeometry(width, height, measure=partial(_measure_forest, params_path), is_forest=True)
         if capability.regenerator != "forest":
-            return PlotExportGeometry(width, height, check_layout=partial(
+            return PlotExportGeometry(width, height, measure=partial(
                 self._check_publication_layout, params_path, capability.regenerator, height / width,
             ))
         with tempfile.TemporaryDirectory(prefix="rcms-export-size-") as directory:
@@ -76,17 +104,19 @@ class PlotService:
         return PlotExportGeometry(width, height, text_per_inch=text_per_inch)
 
     def _check_publication_layout(self, params_path: str, regenerator: PlotRegenerator,
-                                  height_per_width: float, width: float, include_title: bool) -> None:
+                                  height_per_width: float, width: float, include_title: bool) -> PlotExportLayout:
+        height = width * height_per_width
         with tempfile.TemporaryDirectory(prefix="rcms-export-size-") as directory:
             source = Path(directory) / "plot.svg"
             paths = r_operations.render_plot_bundle(
-                params_path, regenerator, str(source), width=width, height=width * height_per_width,
+                params_path, regenerator, str(source), width=width, height=height,
                 include_title=include_title, outline_text=False,
             )
             if not paths:
                 raise PlotServiceError("Plot layout is unavailable.")
             if issue := plot_text_layout_issue(source):
                 raise PlotServiceError(issue)
+        return PlotExportLayout(height)
 
     def load_params(self, params_path: str) -> dict[str, object] | None:
         """Load persisted plot parameters, returning ``None`` when unavailable."""
@@ -148,11 +178,11 @@ class PlotService:
                 shutil.rmtree(staging, ignore_errors=True)
 
     def export_sized(self, *, capability: PlotCapability, params_path: str,
-                     output_path: str, width: float, height: float, dpi: int,
-                     include_title: bool = True, geometry: tuple[float, float] | None = None,
-                     paginate_pdf: bool = True) -> None:
+                     output_path: str, selection: PlotExportSelection) -> None:
         """Render at publication dimensions without changing analysis state."""
         regenerator = capability.regenerator
+        width, height, dpi = selection.width, selection.layout.height, selection.dpi
+        include_title = selection.include_title
         if regenerator not in ("forest", "none"):
             with staged_output(output_path) as temporary:
                 paths = r_operations.render_plot_bundle(
@@ -162,19 +192,14 @@ class PlotService:
                 if not paths:
                     raise PlotServiceError(f"Stored {regenerator} plot bundle is incomplete: {params_path}")
             return
-        forest_layout = uses_forest_layout(capability.plot_kind)
-        if geometry is None and forest_layout:
-            geometry = r_operations.forest_export_dimensions(params_path, width, include_title)
-        if geometry is not None:
-            height, minimum_width = geometry
-            if width < minimum_width - 1e-8:
-                raise PlotServiceError(f"Minimum width for this figure: {minimum_width * 25.4:.1f} mm")
+        minimum_width = selection.layout.minimum_width
+        if width < minimum_width - 1e-8:
+            raise PlotServiceError(f"Minimum width for this figure: {selection.layout.minimum_mm:.1f} mm")
         with tempfile.TemporaryDirectory(prefix='rcms-export-') as directory:
             source = Path(directory) / 'plot.svg'
             extension = Path(output_path).suffix.lower()
-            if (geometry is not None and forest_layout
-                    and extension == ".pdf" and height > A4_CONTENT_HEIGHT_INCHES and paginate_pdf):
-                _export_paged_forest(params_path, source, output_path, width, geometry[1], include_title)
+            if selection.layout.can_paginate and extension == ".pdf" and selection.paginate_pdf:
+                _export_paged_forest(params_path, source, output_path, width, minimum_width, include_title)
                 return
             paths = r_operations.render_plot_bundle(
                 params_path, regenerator, str(source), include_title=include_title, width=width,
@@ -199,6 +224,14 @@ class PlotService:
             if not r_operations.render_plot_bundle(params_path, regenerator, str(temporary),
                                                include_title=include_title, outline_text=outline_text):
                 raise PlotServiceError(f"Stored {regenerator} plot bundle is incomplete: {params_path}")
+
+
+def _measure_forest(params_path: str, width: float, include_title: bool) -> PlotExportLayout:
+    dimensions = r_operations.forest_export_dimensions(params_path, width, include_title)
+    if dimensions is None:
+        raise PlotServiceError("Plot layout is unavailable.")
+    height, minimum_width = dimensions
+    return PlotExportLayout(height, minimum_width, can_paginate=height > A4_CONTENT_HEIGHT_INCHES)
 
 
 def _export_paged_forest(prefix: str, source: Path, destination: str, width: float,

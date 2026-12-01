@@ -8,9 +8,10 @@ from PyQt6 import QtCore, QtWidgets
 
 def check(app, window, root, work, record):
     from rc_metastudio.project.adapter import dataset_to_project
+    from rc_metastudio.project import archive as project_format
 
     assert window.open(str(root / 'tests/fixtures/desktop-projects/amino.rcms'), raise_on_error=True)
-    tabs = window.sheet_tabs
+    tabs = window.sheet_strip.tabs
     assert tabs.count() >= 2
     tabs.setCurrentIndex(1)
     path = work / 'sheet-navigation.rcms'
@@ -63,6 +64,22 @@ def check(app, window, root, work, record):
     record('sheet-navigation-edit-undo-redo-and-reopened', window,
            saved_sheet_id=window.model.current_sheet_id, project_unchanged=True)
 
+    missing_selection = work / 'missing-sheet-selection.rcms'
+    project_format.save_project(missing_selection, expected, dict(schema_version=3, current_sheet_id=None))
+    assert window.open(str(missing_selection), raise_on_error=True)
+    first_sheet = tabs.tabData(0)
+    document = window.workspace.document
+    assert document is not None
+    record('sheet-navigation-missing-selection', window, visible_sheet=window.model.current_sheet_id,
+           document_sheet=document.state['current_sheet_id'], dirty=window.workspace.is_dirty)
+    assert tabs.currentIndex() == 0 and window.model.current_sheet_id == first_sheet
+    assert document.state['current_sheet_id'] == first_sheet
+    assert not window.workspace.is_dirty and not window.workspace.can_undo
+    selected_project = work / 'default-sheet-selection-saved.rcms'
+    assert window.save(destination=selected_project)
+    assert window.open(str(selected_project), raise_on_error=True)
+    assert project_format.load_project(selected_project).state['current_sheet_id'] == first_sheet
+
     populated_index = 1
     tabs.setCurrentIndex(0)
     sheet = window.model.current_sheet
@@ -86,13 +103,12 @@ def check(app, window, root, work, record):
     window.action_undo.trigger()
     assert window.action_go.isEnabled() and not window.workspace.is_dirty
 
-    from rc_metastudio.project import archive as project_format
     project = dataset_to_project(window.model.dataset)
     project["sheets"][0]["rows"][0]["raw_data"] = {}
     omitted = work / "omitted-raw-arms.rcms"
     project_format.save_project(omitted, project, dict(schema_version=3, current_sheet_id=window.model.current_sheet_id))
     assert window.open(str(omitted), raise_on_error=True)
-    window.sheet_tabs.setCurrentIndex(0)
+    window.sheet_strip.tabs.setCurrentIndex(0)
     before_raw = list(window.model.get_current_raw_data_for_study(0))
     assert before_raw == ["", "", "", ""]
     def fill_missing_raw():
