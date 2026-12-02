@@ -60,8 +60,8 @@ dev = [
     "PyQt6-Pdf==6.140.0",
     "aqtinstall==3.3.0",
     "complexipy==9.0.0",
-    "coverage==7.17.3",
-    "grimp==3.19",
+    "coverage==7.18.0",
+    "grimp==3.20",
     "libcst==1.9.0",
     "matplotlib==3.11.2",
     "pdfminer.six==20260107",
@@ -71,11 +71,11 @@ dev = [
     "py7zr==1.1.4",
     "pyside6-essentials==6.12.0 ; sys_platform == 'linux'",
     "pygments==2.21.0",
-    "pyyaml==6.0.3",
+    "pyyaml==6.0.4",
     "radon==6.0.1",
-    "ty==0.0.102",
+    "ty==1.0.0",
     "vulture==2.16",
-    "pymupdf==1.28.2",
+    "pymupdf==2.2",
 ]
 
 [tool.ty.environment]
