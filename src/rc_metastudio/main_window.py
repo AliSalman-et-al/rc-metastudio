@@ -731,8 +731,7 @@ class MainWindow(QtWidgets.QMainWindow, _ui_main_window.Ui_MainWindow):
 
         with self.workspace.change(restore):
             operation()
-        self._update_project_identity()
-        self.refresh_analysis_actions()
+            self._workspace_edit_committed()
 
     def show_about_legal(self):
         from rc_metastudio import r_operations

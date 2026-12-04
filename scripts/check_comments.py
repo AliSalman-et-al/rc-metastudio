@@ -241,7 +241,7 @@ def check(base: str) -> int:
             print(f"{path}:{line}: {reason} {comment.splitlines()[0]}")
             failures += 1
     if failures:
-        print(f"Comment lint rejected {failures} comment(s). Record decisions in docs/adr/.")
+        print(f"Comment lint rejected {failures} comment(s).")
         return 1
     print(f"Comment lint passed against {revision}.")
     return 0

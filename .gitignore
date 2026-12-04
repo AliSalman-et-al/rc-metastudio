@@ -57,8 +57,6 @@ Desktop.ini
 !.agents/skills/
 .agents/skills/*
 !.agents/skills/verify-rcms/
-!.agents/skills/macos-staple-retries/
-!.agents/skills/rcmetar-statistics/
 .codex/
 .claude/
 .codex-tmp/

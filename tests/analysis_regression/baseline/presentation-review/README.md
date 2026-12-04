@@ -24,7 +24,7 @@ Frozen ZIPs, numerical-contract files, tolerances and approval bindings were not
 changed by that relocation.
 
 Configure the current source and pinned runtime according to the
-[verification skill](../../../../.agents/skills/verify-rcms/SKILL.md), run its
+[desktop verification guide](../../../../docs/maintaining.md#real-qtr-desktop-workflows-and-evidence-verify_rcmspy), run its
 strict typing gate, then compare without refreshing:
 
 ```powershell

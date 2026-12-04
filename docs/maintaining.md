@@ -31,7 +31,7 @@ Editable form sources live in `src/rc_metastudio/forms/*.ui`. Generated `ui_*.py
 
 ### Real R runtime and library (`4.6.2`)
 
-Running the application or real-R verification requires **R 4.6.2** and the manifest-pinned packages in [`config/r-dependencies.json`](../config/r-dependencies.json) (`metafor 5.2-1`, `meta 8.5-0`, `mada 0.5.12`, `gsDesign 3.11.0`, and rendering/support packages). Production startup fails closed if R cannot start (see [ADR-0007](adr/0007-require-an-explicit-r-runtime.md)).
+Running the application or real-R verification requires **R 4.6.2** and the manifest-pinned packages in [`config/r-dependencies.json`](../config/r-dependencies.json) (`metafor 5.2-1`, `meta 8.5-0`, `mada 0.5.12`, `gsDesign 3.11.0`, and rendering/support packages). Production startup fails closed if R cannot start.
 
 To create a persistent local development R library (do not install into your system R library):
 
@@ -152,9 +152,12 @@ uv run --no-sync python scripts/verify_rcmetar_r_stack.py `
 
 ### Formal statistical checks
 
-`Rscript --vanilla tests/formal/rcmetar/check.R` checks Lean proofs for trial sequential analysis information size and Reitsma specificity transformations, then compares exact Lean fixtures with the checked-out R functions. See the [RCMetaR statistics skill](../.agents/skills/rcmetar-statistics/SKILL.md) for the toolchain, coverage and mutation checks.
+Use the Lean version in [lean-toolchain](../tests/formal/rcmetar/lean-toolchain) and the pinned R runtime. Either command accepts `--mutations`.
 
-`uv run python tests/formal/rcmetar/check_algebra.py` uses the same Lean toolchain to check the application's reported ratio reversal and its Wald standard-error and interval algebra.
+```powershell
+Rscript --vanilla tests/formal/rcmetar/check.R
+uv run python tests/formal/rcmetar/check_algebra.py
+```
 
 ### Native and typing commands
 
@@ -180,9 +183,8 @@ uv run python scripts/verify_rcms.py amino --native # host-platform Qt
 uv run python -m pytest tests/e2e -n auto -k '<selection>'
 ```
 
-- The scenario registry and `PLOT_PRODUCERS` / `QUALIFICATION_SCENARIOS` deduplication live in [`tests/e2e/desktop_scenarios.py`](../tests/e2e/desktop_scenarios.py).
-- For the complete warm desktop matrix or full qualification pass, use `uv run python .agents/skills/verify-rcms/scripts/verify_all.py` (add `--full --fresh` for uncached R-stack + authority comparisons). See [Verify RCMS](../.agents/skills/verify-rcms/SKILL.md) for scenario maps and evidence rules.
-- CI balances six desktop shards using `config/desktop-durations.json` (60 seconds for unmeasured cases). The checks job runs independently. Quick and code health run alongside the selected lanes, and the final gate requires all their results. Inspect a shard with `uv run python -m pytest --strict-markers tests/e2e --collect-only -q --desktop-shard 1 --shard-report artifacts/verification/desktop-partition.json`.
+List current scenarios with `uv run python scripts/verify_rcms.py --help`. The [desktop registry](../tests/e2e/desktop_scenarios.py) supplies the scenario selection to CI. The [matrix runner](../.agents/skills/verify-rcms/scripts/verify_all.py) supports `--full --fresh` for package and statistical checks.
+
 - **Strict collection check** after test configuration edits: `uv run pytest --strict-markers tests --collect-only -q`.
 
 ### Test suite organization and policy
@@ -201,112 +203,15 @@ uv run python -m pytest tests/e2e -n auto -k '<selection>'
 
 ### Desktop selection
 
-Qualification omits ten standalone producer runs already executed in full by
-the plot workflows below. Their CLI commands remain available for targeted
-debugging. `PLOT_PRODUCERS` owns both the actual producer used by each plot drive
-and the qualification selection, so the two cannot drift independently.
+The [desktop registry](../tests/e2e/desktop_scenarios.py) owns producer reuse and scenario selection. Use the native lane for OS window management and scaling. Real Qt/R drives cover source behavior. Frozen results and independent package comparisons establish numerical claims.
 
-| Standalone producer | Qualification workflow |
-| --- | --- |
-| `analysis-binary.fixed.inv.var` | `plot-workflow-forest` |
-| `analysis-amino-binary-cumulative` | `plot-workflow-cumulative` |
-| `analysis-amino-binary-leave-one-out` | `plot-workflow-leave-one-out` |
-| `analysis-amino-binary-subgroup` | `plot-workflow-subgroup` |
-| `analysis-amino-binary-meta-regression` | `plot-workflow-regression` |
-| `analysis-diagnostic-joint` | `plot-workflow-sroc` |
-| `analysis-diagnostic-regression-continuous` | `plot-workflow-coefficient` |
-| `small-study-binary-extended` | `plot-workflow-funnel`, `plot-workflow-contour`, `plot-workflow-trimfill` |
-| `small-study-diagnostic` | `plot-workflow-deeks` |
-| `tsa-bcg` | `plot-workflow-trial-sequential` |
-
-The exact CLI aliases `results-window` and `project-structure` are qualified
-through `ux-improvements` and `sheets`, respectively. Each pair dispatches the
-same function with the same inputs. Targeted CLI names remain available.
-The sorted-name edit explicitly sorts the restored model after undo/redo:
-presentation sorting is transient and is reset when history rebuilds the model.
-
-Workspace-safety helper cases remain in the GUI suite: that helper has no
-registered desktop caller. CSV dialect changes, failed plot commits, native
-geometry, hostile archives and independent numerical oracles also remain when
-their exact failures are absent from desktop coverage. Consolidating setup does
-not justify deleting a distinct failure merely because a nearby happy path runs.
-
-### Independent expectations
-
-The November 2026 audit treats a check as circular when its expected answer comes
-from the same implementation, a configured mock return, or a declaration that
-the test merely repeats. A mock is still useful for injecting failure or observing
-a boundary request. Round trips remain useful when they verify persisted data,
-ownership, or regenerated artifacts against the original inputs.
-
-The audit retained these independent checks.
-
-| Failure to detect | Independent proof |
-| --- | --- |
-| Wrong zero-cell DOR reconstruction or correction-label mapping | Corrected-count arithmetic and public `metafor::escalc` on original counts |
-| Peto accidentally consumes stale entered effects | Public `metafor::rma.peto` on original counts |
-| Wrong small-study routing heterogeneity | Public `meta::metagen` on count-derived log odds ratios and standard errors |
-| Wrong Reitsma moderator formula | Public `mada::reitsma` with an explicit two-moderator formula |
-| Wrong packaged-summary normalization or digest | Literal normalized text hashed independently with the standard library |
-| Policy evidence changed after stages were recorded | Reject a modified policy digest in the completed release chain |
-| Wrong revision complexity | Literal cognitive counts for a straight return and two nested conditions |
-| Incorrect plot labels | Literal fixture labels, independent of production formatters |
-| Ratio reversal silently becomes a no-op | Reciprocal bounds on the ratio scale and negated, swapped bounds on the log scale |
-| Apple Silicon launcher accepts Intel linker flags | Execute the generated shell adapter with supported and Intel upstream metadata |
-| Calculator grid displays a different estimate or interval | Compare numeric cells with the entered interval at the configured precision; small values must also retain their sign and relative accuracy, without calling the grid formatter |
-
-Keep frozen numerical release oracles independent of current output. Baseline provenance and replay instructions live with the [golden records](../tests/analysis_regression/baseline/presentation-review/README.md).
-Sequential plot alignment compares SVG row positions with the observed report
-cells, without asking the renderer's own label formatter for an expected answer.
-Numerical correctness remains covered by frozen/public-package comparisons.
-
-See the [desktop oracle reference](../tests/e2e/ORACLES.md) for scenario inputs and evidence.
-
-**Python branch coverage** (measure E2E and smaller checks separately):
-
-```powershell
-uv run python -m coverage run -m pytest tests/e2e -q
-uv run python -m coverage combine
-uv run python -m coverage json -o artifacts/verification/rcms/e2e-coverage.json
-uv run python -m coverage report
-```
+The [golden records](../tests/analysis_regression/baseline/presentation-review/README.md) document the source of the numerical baselines.
 
 ## Code health and unused code
 
 ### Source comment lint
 
-Remove source comments that repeat the implementation. Use names, types, or
-tests to express rules the code owns. Keep public API contracts, licensing
-notices, and verified constraints imposed by a dependency, platform, or
-protocol. Record broader implementation rationale in [architecture decisions](adr/README.md).
-
-Run `uv run python scripts/check_comments.py --base HEAD` for working-tree
-edits. Use the target branch revision to include committed work. CI uses the
-pull request target revision or the previous push revision.
-
-The lint checks the entire supported working tree for inline diagnostic
-suppressions, including Python type ignores, Ruff and Flake8 `noqa`, Bandit
-`nosec`, TypeScript ignores, and ESLint disables. Existing directives also
-fail. A scoped Ruff `E402` import-order exception is subject to the same
-rules as ordinary comments.
-
-Each ordinary comment in the comparison revision allows one occurrence of
-the same text in the same path. Line shifts preserve allowances. A duplicate,
-edit, or move counts as a new comment and fails the check. Once a deletion
-reaches the target branch, the allowance disappears. Review determines
-whether remaining prose documents a real constraint.
-
-The check covers Python and PyInstaller specs, R and Rd, shell, PowerShell,
-JavaScript and TypeScript, including JSX and TSX, YAML, TOML, and XML-based
-resources. It also covers Git attributes, Git ignore rules, the R namespace,
-and supported scripts in GitHub workflows and composite actions. Git-ignored
-local output stays outside the check.
-
-The scanner allows first-line interpreter declarations, SPDX headers,
-Roxygen input and generated Rd headers, version annotations on SHA-pinned
-GitHub actions, and the exact `// prettier-ignore` formatter directive.
-Existing Qt layout-audit annotations remain subject to the ratchet and
-are checked separately by the [layout audit](../scripts/audit_qt_layout_contracts.py).
+Run `uv run python scripts/check_comments.py --base HEAD` for working-tree edits, or pass the target branch revision to include commits. CI enforces the same check.
 
 ### Complexity, coupling, and churn (`scripts/code_health.py`)
 
@@ -324,52 +229,11 @@ uv run vulture
 
 Review every finding against callers before deleting: Qt overrides, Designer custom widgets, pytest hooks/fixtures, schema declarations, and subprocess entry points may be invoked implicitly. Exit code `3` means findings remain. Re-run after removing confirmed dead code to catch newly orphaned helpers; avoid blanket whitelists.
 
-## Repository layout and module ownership
-
-| Path | Role |
-| --- | --- |
-| `src/rc_metastudio/` | Application source, `.ui` forms, icons, and bundled `.rcms` JSON schemas |
-| `r/RCMetaR/` | Bundled R statistical and plotting package |
-| `sample_projects/` | Nine bundled published `.rcms` examples, manifest, and source provenance |
-| `scripts/` | Build, verification, R-dependency, version-bump, and packaging scripts |
-| `packaging/` | PyInstaller specs and platform packaging definitions |
-| `config/` | Machine-readable policies (`r-dependencies.json`, `desktop-durations.json`, etc.) |
-| `tests/` | Executable test suites, frozen desktop/legacy fixtures, and golden baselines |
-| `artifacts/` *(gitignored)* | Local verification evidence, caches, and built packages |
-
-<a id="where-a-change-belongs"></a>
-
-### Module ownership under `src/rc_metastudio/`
-
-Start at the boundary responsible for the behavior and follow its callers. File length alone is not a reason to split a file.
-
-| Owner | Responsibility | Contract to preserve |
-| --- | --- | --- |
-| `application_metadata.py` | App identity and version (imported from package `__version__`) | Single version source of truth |
-| `project/` | `.rcms` archive, v1/v2→v3 migration, semantic validation, pure data model | Loads without Qt or R; safe archives and atomic durability |
-| `workspace/` | Sheet edit preparation (`editing.py`), commits and undo/redo (`session.py`), Qt table projection and outcome strip (`sheet_tabs.py`) | Stable IDs, atomic edits and rollback. Selecting an outcome updates the active sheet without rebuilding the tab list. |
-| `importing/` | CSV, `.xlsx`, and RevMan `.rm5` ingestion | Validated previews and atomic sheet publication |
-| `analysis/` | Catalog (`catalog.py`), validation (`validation.py`), requests (`requests.py`), captured fits and report facts (`run.py`), setup, small-study effects, TSA | Catalog/validation stay Qt-free; real R authority; never move statistical policy into widgets |
-| `r_runtime.py`, `r_worker.py` | Explicit R startup and versioned Python–R boundary | Fail-closed startup; exact producer quantities |
-| `results/` | R result normalization (`r_presentation.py`), result contract, reports, plot preflight and export (`plot_service.py`), SVG adapter | Exact numerical quantities (never parse formatted text); preserve prior plot on edit failure |
-| `calculators/` | Controls (`controls.py`), effect readout (`effect_readout.py`), dialog-local history (`edit_history.py`), four dialogs | Controls do not depend on readouts/history; history is Qt/R-free |
-| `forms/*.ui`, `qt_layout.py` | Editable Qt Designer forms and adaptive layout helpers | Generated modules stay out of source; preserve form manifest and keyboard/DPI behavior |
-
-For project changes, start in `workspace/session.py`. Open, New, Undo, and Redo install a candidate runtime through `MainWindow._install_workspace_runtime`. The session commits the candidate after the Qt projection succeeds. The table projects that same runtime, including its selected sheet. Projects without a saved selection open on the first outcome. Selection is saved separately from document changes and does not create an undo step.
-
-**Relocation rules:** When moving a module, update imports, dynamic symbol references, Qt Designer custom-widget headers, form manifests, `code_health.py` boundary rules, tests, and docs in the same change. Preserve data-family IDs, metric strings, statistical method IDs, settings keys, and `.rcms` format contracts. Before changing cross-boundary assumptions, read [CONTEXT.md](../CONTEXT.md) and the active [architecture decisions](adr/README.md).
-
-## Platform and rendering invariants
-
-- Qt can query the previous sheet while beginning a model reset, including after the sheet has been removed from the project. Keep that projection alive until the reset begins. Defer sheet-strip visibility changes out of `QScrollArea` layout callbacks. Updating arrow visibility inside layout can leave a visible button with zero width.
-- **Qt SVG `clipPath` adaptation:** Qt 6's `QtSvg` omits `clipPath`. `src/rc_metastudio/results/svg_rendering.py` (`svg_bytes_for_qt`) converts `svglite`'s rectangular, untransformed clip groups into in-memory symbol viewports for on-screen display and intersects each group with the visible page slice during multi-page PDF report pagination. Saved `.svg` files keep R's original `clipPath` markup; PNG/TIFF/PDF plot exports render through R/`rsvg`. Verify multi-page forests when modifying SVG rendering or caption clearance.
-- **Frozen Linux startup and `HOME` ordering:** In frozen builds, `r_runtime.configure_bundled_r_environment()` must run **before** `settings.setup_directories()`. It redirects `HOME` and temp paths to a private runtime directory outside the bundle; creating Qt's application-data paths first leaves R's working-directory reset pointing at a missing directory. Keep R loading deferred until after the window shell is visible.
-
 ## Build the Linux package
 
 For bootstrap changes, verify the packaged Linux executable with a fresh HOME, no XDG_DATA_HOME, German locale and native xcb at 1.25, 1.50 and 1.75 scale. Retain the commands, environment, surface records and bounded exit.
 
-Release packages target **Ubuntu 24.04 x86_64** (see [ADR-0009](adr/0009-support-qualified-release-platforms.md)):
+Release packages target **Ubuntu 24.04 x86_64**:
 
 ```bash
 sudo apt-get update

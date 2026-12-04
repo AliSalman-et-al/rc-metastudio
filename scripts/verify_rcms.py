@@ -100,6 +100,25 @@ def _print_failure_transcripts(evidence: Path) -> None:
         print(display.encode(encoding, errors="backslashreplace").decode(encoding), flush=True)
 
 
+def _check_desktop_evidence(evidence: Path, scenario: str) -> None:
+    runtime = json.loads((evidence / "runtime.json").read_text(encoding="utf-8"))
+    steps = [
+        json.loads(line)
+        for line in (evidence / "steps.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    if not runtime or not any(step["action"] == "ready" and step["runtime"] == runtime for step in steps):
+        raise ValueError("Missing matching runtime and readiness record")
+    if steps[-1]["action"] != "workflow-passed" or steps[-1]["scenario"] != scenario:
+        raise ValueError("Missing completion record for the selected scenario")
+    if not any(step["captures"] for step in steps):
+        raise ValueError("Missing desktop captures")
+    for step in steps:
+        for name in (*step["captures"], *step["artifacts"].values()):
+            artifact = (evidence / name).resolve()
+            if not artifact.is_relative_to(evidence) or not artifact.is_file() or artifact.stat().st_size == 0:
+                raise ValueError(f"Invalid desktop evidence file: {name}")
+
+
 def _desktop_environment(work: Path, evidence: Path, base: dict[str, str]) -> dict[str, str]:
     r_temporary = work / "tmp"
     r_temporary.mkdir()
@@ -229,6 +248,13 @@ def main() -> int:
                 passed = _compare_hillclimb(passed, args, evidence)
             finally:
                 shutil.move(work, evidence / "workflow")
+        if passed:
+            try:
+                _check_desktop_evidence(evidence, args.scenario)
+            except (OSError, KeyError, TypeError, ValueError) as error:
+                passed = False
+                record["evidence_error"] = str(error)
+                print(f"Desktop evidence incomplete: {error}", file=sys.stderr)
         if passed and tools != external_tools(env):
             raise RuntimeError("Verification tools changed during desktop driving; restart the run")
         record["passed"] = passed

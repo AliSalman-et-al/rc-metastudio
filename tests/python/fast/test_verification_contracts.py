@@ -138,8 +138,12 @@ def test_comparison_disables_reuse(monkeypatch, tmp_path):
     assert verify_rcms._reuse_evidence({}, args)
 
 
-@pytest.mark.parametrize("exit_code", [0, 1])
-def test_desktop_preserves_private_workspace_and_recorded_tools(monkeypatch, tmp_path, exit_code):
+@pytest.mark.parametrize(
+    ("exit_code", "missing", "qualified"),
+    [(0, None, True), (1, None, False), (0, "runtime.json", False),
+     (0, "steps.jsonl", False), (0, "01-ready.png", False)],
+)
+def test_desktop_preserves_private_workspace_and_recorded_tools(monkeypatch, tmp_path, exit_code, missing, qualified):
     from scripts import verification_evidence as evidence_store
 
     monkeypatch.chdir(tmp_path)
@@ -168,14 +172,27 @@ def test_desktop_preserves_private_workspace_and_recorded_tools(monkeypatch, tmp
             child.setenv("PATH", "")
             assert Path(evidence_store.desktop_rscript()) == rscript
         (cwd / "result.bin").write_bytes(b"workflow artifact")
+        proof = Path(env["RCMS_E2E_EVIDENCE_DIR"])
+        runtime = {"application": "RC MetaStudio"}
+        steps = [
+            {"action": "ready", "runtime": runtime, "captures": ["01-ready.png"], "artifacts": {}},
+            {"action": "workflow-passed", "scenario": "doctor", "captures": [],
+             "artifacts": {"result": "workflow/result.bin"}},
+        ]
+        for name, payload in {
+            "runtime.json": json.dumps(runtime), "steps.jsonl": "\n".join(map(json.dumps, steps)),
+            "01-ready.png": "capture bytes",
+        }.items():
+            if name != missing:
+                (proof / name).write_text(payload, encoding="utf-8")
         stdout.write(b"WORKFLOW FAILED\n" if exit_code else b"WORKFLOW PASSED\n")
         return subprocess.CompletedProcess(command, exit_code)
 
     monkeypatch.setattr(verify_rcms.subprocess, "run", run_child)
-    assert verify_rcms.main() == exit_code
+    assert verify_rcms.main() == (0 if qualified else 1)
     receipt = next((tmp_path / "artifacts").rglob("manifest.json"))
     manifest = json.loads(receipt.read_text())
-    assert manifest["passed"] is (exit_code == 0)
+    assert manifest["passed"] is qualified
     artifact = receipt.parent / "workflow/result.bin"
     assert artifact.read_bytes() == b"workflow artifact"
     assert {"path": "workflow/result.bin", "sha256": evidence_store.file_digest(artifact)} in manifest["files"]

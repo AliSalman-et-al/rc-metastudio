@@ -20,7 +20,7 @@ and export the report and figures. Each run records its actual starting state,
 performed gestures, completion status, numerical/text receipts and outputs.
 
 After the strict typing gate and runtime setup in the
-[verification skill](../../../../.agents/skills/verify-rcms/SKILL.md):
+[desktop verification guide](../../../../docs/maintaining.md#real-qtr-desktop-workflows-and-evidence-verify_rcmspy):
 
 ```powershell
 uv run python scripts/verify_rcms.py hillclimb

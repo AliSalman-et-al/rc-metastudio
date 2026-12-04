@@ -22,7 +22,7 @@ Download the archive for your platform from [GitHub Releases](https://github.com
 | Ubuntu 24.04 x86_64 | `RCMetaStudio-linux-x64.tar.gz` | Extract the archive and run `RCMetaStudio-linux-x64/LaunchRCMetaStudio.sh`. |
 
 - The normal macOS release uses Developer ID signing, Apple notarization and stapling. Windows and Linux archives are unsigned. Check the release notes for the trust profile, `SHA256SUMS` and per-platform CycloneDX SBOMs.
-- **Platform scope:** Intel macOS and Linux distributions other than Ubuntu 24.04 x86_64 are outside the release qualification baseline (see [ADR-0009](docs/adr/0009-support-qualified-release-platforms.md) and [Releasing RC MetaStudio](docs/release.md)).
+- **Platform scope:** Intel macOS and Linux distributions other than Ubuntu 24.04 x86_64 are outside the release qualification baseline (see [Releasing RC MetaStudio](docs/release.md)).
 
 ### Run from source
 
@@ -49,9 +49,9 @@ RC MetaStudio delegates statistical estimation and inference to established, ver
 - **[metafor](https://www.metafor-project.org/)** (`5.2-1`): univariate pooling, heterogeneity estimators, inference, cumulative, leave-one-out, subgroup, meta-regression, and forest/bubble/funnel geometry.
 - **[meta](https://github.com/guido-s/meta)** (`8.5-0`): classical small-study asymmetry tests, Deeks' test, and trim-and-fill sensitivity analyses.
 - **[mada](https://cran.r-project.org/package=mada)** (`0.5.12`): count-based Reitsma bivariate diagnostic models, SROC curves, prediction regions, and diagnostic meta-regression.
-- **[gsDesign](https://cran.r-project.org/package=gsDesign)** (`3.11.0`): Lan–DeMets alpha- and beta-spending boundaries for Trial Sequential Analysis (see [ADR-0011](docs/adr/0011-implement-trial-sequential-analysis-over-metafor-and-gsdesign.md) for the explicit authority exception covering TSA-specific formulas).
+- **[gsDesign](https://cran.r-project.org/package=gsDesign)** (`3.11.0`): Lan–DeMets alpha- and beta-spending boundaries for Trial Sequential Analysis (see [TSA methods](docs/research/trial-sequential-analysis-methods.md) for the formulas implemented in RCMetaR).
 
-Every pinned version is recorded in [`config/r-dependencies.json`](config/r-dependencies.json),. See [ADR-0001](docs/adr/0001-delegate-statistical-decisions-to-authority-packages.md).
+Every pinned version is recorded in [`config/r-dependencies.json`](config/r-dependencies.json).
 
 ## Automated tests
 
@@ -63,11 +63,10 @@ The suite covers project I/O, Qt workflows, numerical regression, real R integra
 - [User guide](docs/user-guide.md): data entry, calculators, CSV/Excel/RevMan import, analyses, figures, and exports.
 - [Trial Sequential Analysis guide](docs/trial-sequential-analysis.md): TSA settings, plots, and CTU comparison.
 - [Sample projects and sources](sample_projects/README.md): all nine bundled datasets and their citations.
-- [Terminology and interpretation](CONTEXT.md): domain glossary used across the interface and reports.
 - [Project file format](docs/project-format.md): `.rcms` v3 archive structure, validation, and migrations.
 - [Contributing and support](CONTRIBUTING.md): reporting bugs, requesting methods, and community guidelines.
 - [Maintaining RC MetaStudio](docs/maintaining.md): source setup, R configuration, verification lanes, and architecture.
-- [Documentation index](docs/README.md): full map including architecture decisions (`docs/adr/`) and release process (`docs/release.md`).
+- [Documentation index](docs/README.md): user, development, and release guides.
 
 ## Feedback, support, and contributing
 

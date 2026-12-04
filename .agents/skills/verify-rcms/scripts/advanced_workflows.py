@@ -400,7 +400,8 @@ def plots(app, window, family, record, *, view=None):
                 check_forest_footer(path, expected_directions=())
                 retained = Path(sys.argv[2]) / f"{family}-{style.split()[0]}.svg"
                 retained.write_bytes(path.read_bytes())
-                record("forest-footer-neutral", dialog, family=family, style=style, artifacts={"SVG": str(retained)})
+                record("forest-footer-neutral", dialog, family=family, style=style,
+                       artifacts={"SVG": f"workflow/{retained.name}"})
             dialog.style_cbo.setCurrentText(original_style)
         field = dialog.x_label_edit if funnel else dialog.x_lbl_le
         for heading in ("figure_caption", "col1_str_edit", "col2_str_edit", "col3_str_edit", "col4_str_edit", "x_lbl_le", "x_label_edit", "y_label_edit"):

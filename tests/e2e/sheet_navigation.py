@@ -6,6 +6,37 @@ from unittest.mock import patch
 from PyQt6 import QtCore, QtWidgets
 
 
+def check_rejected_refresh(window, record):
+    before = window.workspace.document
+    assert before is not None and window.workspace.can_redo
+    refresh = window.refresh_analysis_actions
+    failure = RuntimeError("workspace refresh failed")
+
+    def fail_once():
+        window.refresh_analysis_actions = refresh
+        refresh()
+        raise failure
+
+    def edit_title():
+        window.model.dataset.title = "Rejected workspace edit"
+
+    with patch.object(window, "refresh_analysis_actions", side_effect=fail_once):
+        try:
+            window._commit_model_operation(edit_title)
+        except RuntimeError as error:
+            assert error is failure
+        else:
+            raise AssertionError("Workspace accepted an edit after its view refresh failed")
+
+    assert window.workspace.document == before, "Failed view refresh committed the document"
+    assert window.model.dataset.title == before.project["title"]
+    assert window.tableView.model() is window.model
+    assert window.workspace.can_redo and not window.workspace.can_undo
+    assert not window.workspace.is_dirty and " *" not in window.windowTitle()
+    record("sheet-edit-rejected-after-refresh-failure", window,
+           error=str(failure), project_restored=True, can_redo=window.workspace.can_redo)
+
+
 def check(app, window, root, work, record):
     from rc_metastudio.project.adapter import dataset_to_project
     from rc_metastudio.project import archive as project_format
@@ -54,6 +85,7 @@ def check(app, window, root, work, record):
            failed_projection='workspace projection failed', dirty=window.workspace.is_dirty)
     window.action_undo.trigger()
     assert not window.workspace.is_dirty and ' *' not in window.windowTitle()
+    check_rejected_refresh(window, record)
     window.action_redo.trigger()
     assert window.workspace.is_dirty and ' *' in window.windowTitle()
     window.action_undo.trigger()

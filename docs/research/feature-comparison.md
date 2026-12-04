@@ -45,7 +45,7 @@ repository at the 0.7.0 documentation state (CHANGELOG
 | Reported regression coefficient with CI, and entered effect estimate with SE (generic inverse variance on the supplied scale) | [user-guide.md:25-26](../user-guide.md) |
 | Two-arm binary counts, or entered effect; `OR`, `RR`, `RD`, `AS`, `YUQ`, `YUY` | [user-guide.md:27](../user-guide.md) |
 | Two-arm continuous (N, mean, SD per arm, or entered effect); `MD`, `SMD` | [user-guide.md:28](../user-guide.md) |
-| Hazard ratios as a distinct data type: HR with CI (with source confidence level) or log HR with SE | [user-guide.md:29](../user-guide.md), [user-guide.md:41](../user-guide.md), [ADR-0010](../adr/0010-distinguish-hazard-and-incidence-rate-ratios.md) |
+| Hazard ratios as a distinct data type: HR with CI (with source confidence level) or log HR with SE | [user-guide.md:29](../user-guide.md), [user-guide.md:41](../user-guide.md), [Ratio input model](../../src/rc_metastudio/ratio_data.py) |
 | Incidence rate ratios from events and person-time per arm, or reported IRR with CI or log IRR with SE; raw and reported studies may be mixed in one sheet | [user-guide.md:29](../user-guide.md), [user-guide.md:42-43](../user-guide.md) |
 | Diagnostic test accuracy counts (`TP`, `FN`, `FP`, `TN`) or univariate estimates; `Sens`, `Spec`, `PLR`, `NLR`, `DOR` | [user-guide.md:30](../user-guide.md) |
 | Numeric and categorical study-level covariates, convertible between the two | [user-guide.md:35](../user-guide.md) |
@@ -94,9 +94,9 @@ statistics or IPD, and no Poisson GLMMs
 | Meta-regression with numeric, categorical and multiple moderators (fixed or random effects) | [user-guide.md:161](../user-guide.md) |
 | Small-study effects: test choice by data family (Egger, Begg, mixed-effects Egger, Harbord, Peters, Rücker, Pustejovsky–Rodgers; Deeks for diagnostic counts), configurable minimum k | [user-guide.md:167](../user-guide.md), [small_study_effects.R:100-157](../../r/RCMetaR/R/small_study_effects.R) |
 | Ordinary and contour-enhanced funnels, trim-and-fill (side and L0/R0 estimator), precision-limit extrapolation, Deeks effective-sample-size funnel | [user-guide.md:168](../user-guide.md) |
-| Count-based Reitsma bivariate DTA model (`mada`), summary operating points, SROC curve, joint prediction region, SROC AUC and partial AUC, sampled LR and DOR, diagnostic I² | [user-guide.md:99](../user-guide.md), [ADR-0004:3-13](../adr/0004-use-mada-reitsma-for-joint-diagnostic-models.md) |
+| Count-based Reitsma bivariate DTA model (`mada`), summary operating points, SROC curve, joint prediction region, SROC AUC and partial AUC, sampled LR and DOR, diagnostic I² | [user-guide.md:99](../user-guide.md), [Reitsma methods](../../r/RCMetaR/R/reitsma_methods.R) |
 | Additive Reitsma bivariate meta-regression with likelihood-ratio moderator tests and separate sensitivity/specificity coefficient plots | [user-guide.md:161](../user-guide.md), [CHANGELOG.md:235](../../CHANGELOG.md) |
-| Trial sequential analysis for RR, OR, RD, Peto OR, MD and reported HR: required information size with D² or I² adjustment, Lan–DeMets O'Brien–Fleming or Pocock boundaries, non-binding futility wedge, penalised Z-curve, TSA-adjusted CIs, sensitivity table | [trial-sequential-analysis.md:19-51](../trial-sequential-analysis.md), [trial-sequential-analysis.md:70-82](../trial-sequential-analysis.md), [ADR-0011:37-39](../adr/0011-implement-trial-sequential-analysis-over-metafor-and-gsdesign.md) |
+| Trial sequential analysis for RR, OR, RD, Peto OR, MD and reported HR: required information size with D² or I² adjustment, Lan–DeMets O'Brien–Fleming or Pocock boundaries, non-binding futility wedge, penalised Z-curve, TSA-adjusted CIs, sensitivity table | [trial-sequential-analysis.md:19-51](../trial-sequential-analysis.md), [trial-sequential-analysis.md:70-82](../trial-sequential-analysis.md), [TSA implementation](../../r/RCMetaR/R/trial_sequential_analysis.R) |
 
 Not offered: TSA for SMD and IRR
 ([trial-sequential-analysis.md:123-126](../trial-sequential-analysis.md)).
@@ -132,7 +132,7 @@ The 0.5.1 entry "structured Summary of findings"
 | --- | --- |
 | `.rcms` v3 project: ZIP of three JSON members with hashes; stores data, covariates and analysis settings; migrates v1/v2 | [project-format.md:3-21](../project-format.md), [user-guide.md:13](../user-guide.md) |
 | Validated reading, atomic saving, deterministic output for the same content | [project-format.md:27-33](../project-format.md) |
-| Statistics delegated to named, version-pinned R packages (metafor 5.2-1, meta 8.5-0, mada 0.5.12, gsDesign 3.11.0) with a dated binary snapshot and hashes | [README.md:47-54](../../README.md), [ADR-0001](../adr/0001-delegate-statistical-decisions-to-authority-packages.md), [config/r-dependencies.json](../../config/r-dependencies.json) |
+| Statistics delegated to named, version-pinned R packages (metafor 5.2-1, meta 8.5-0, mada 0.5.12, gsDesign 3.11.0) with a dated binary snapshot and hashes | [README.md:47-54](../../README.md), [config/r-dependencies.json](../../config/r-dependencies.json) |
 | Tutorial R script that reproduces the BCG example directly with metafor | [README.md:35](../../README.md) |
 
 RC MetaStudio does not export analysis code. Results are output files, not
@@ -143,7 +143,7 @@ saved in the project ([user-guide.md:13](../user-guide.md)).
 | Feature | Source |
 | --- | --- |
 | Free, GPL-3.0-or-later | [README.md:8](../../README.md), [README.md:90](../../README.md) |
-| Desktop packages for Windows x64, Apple silicon macOS 14+ and Ubuntu 24.04 x86_64, each bundling Python, Qt 6 and R 4.6.2 | [README.md:16-22](../../README.md), [ADR-0009](../adr/0009-support-qualified-release-platforms.md) |
+| Desktop packages for Windows x64, Apple silicon macOS 14+ and Ubuntu 24.04 x86_64, each bundling Python, Qt 6 and R 4.6.2 | [README.md:16-22](../../README.md), [Release guide](../release.md) |
 | Signed and notarised macOS release; checksums and CycloneDX SBOMs | [README.md:24](../../README.md) |
 | System, Light and Dark themes | [user-guide.md:15](../user-guide.md) |
 | Independently maintained rewrite of OpenMeta[Analyst] | [README.md:88](../../README.md) |
@@ -297,7 +297,7 @@ Word these as "not documented by the other tools checked".
    does not claim to be complete. RevMan Web, outside the free set, is
    also "?". The R package tsahr does TSA for hazard ratios, so the claim
    holds only for applications with a graphical interface
-   ([ADR-0011:32-33](../adr/0011-implement-trial-sequential-analysis-over-metafor-and-gsdesign.md)).
+   ([Older implementation decision](https://github.com/AliSalman-et-al/rc-metastudio/blob/996582f8/docs/adr/0011-implement-trial-sequential-analysis-over-metafor-and-gsdesign.md)).
 4. **Direct RevMan 5 `.rm5` import** (I3). JASP, MetaDTA / Meta-DiSc 2.0 and
    OpenMeta[Analyst] have no such importer (✗). CTU TSA reads RevMan data
    only through a CSV converter, and only for dichotomous outcomes
@@ -614,7 +614,7 @@ Sources:
 - **T2**: TSA 0.9.5.10 Beta `license_agreement.pdf`
 - **T3**: TSA 0.9.5.10 Beta `samples/High perioperative oxygen SSI.TSA` ([trial-sequential-analysis-methods.md:16](trial-sequential-analysis-methods.md))
 - **T4**: [docs/research/trial-sequential-analysis-methods.md](trial-sequential-analysis-methods.md)
-- **T5**: [docs/adr/0011-implement-trial-sequential-analysis-over-metafor-and-gsdesign.md](../adr/0011-implement-trial-sequential-analysis-over-metafor-and-gsdesign.md)
+- **T5**: [TSA methods and sources](trial-sequential-analysis-methods.md)
 
 | ID | Cell | Evidence | Source |
 | --- | --- | --- | --- |

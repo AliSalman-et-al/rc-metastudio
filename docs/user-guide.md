@@ -1,6 +1,6 @@
 # RC MetaStudio User Guide
 
-This guide covers entering or importing study data, running meta-analyses, and exporting figures, reports, and exact numeric tables. For a guided example, see [Your first meta-analysis](tutorials/first-analysis.md). For domain definitions, see [CONTEXT.md](../CONTEXT.md).
+This guide covers entering or importing study data, running meta-analyses, and exporting figures, reports, and exact numeric tables. For a guided example, see [Your first meta-analysis](tutorials/first-analysis.md).
 
 ## Projects and outcome sheets
 
@@ -157,8 +157,7 @@ robustness, causation, study exclusion, or an influence threshold from P values.
 Screen, clipboard, PDF and DOCX use the same report content.
 
 For context, [dmetar InfluenceAnalysis](https://dmetar.protectlab.org/reference/influenceanalysis)
-illustrates effect- and I²-sorted leave-one-out diagnostics. The project glossary
-in [CONTEXT.md](../CONTEXT.md) defines the domain terms.
+illustrates effect- and I²-sorted leave-one-out diagnostics.
 
 ### Subgroup analysis and meta-regression
 
